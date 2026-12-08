@@ -1,0 +1,27 @@
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('caixa', {
+  api: (nome, args) => ipcRenderer.invoke('api', nome, args),
+  licenca: () => ipcRenderer.invoke('licenca'),
+  ativarLicenca: (codigo) => ipcRenderer.invoke('ativarLicenca', codigo),
+  aoMudarLicenca: (fn) => ipcRenderer.on('licencaMudou', (_e, st) => fn(st)),
+  renovarIniciar: () => ipcRenderer.invoke('renovarIniciar'),
+  renovarChecar: (vendaId) => ipcRenderer.invoke('renovarChecar', vendaId),
+  fecharAvisoRenovacao: () => ipcRenderer.invoke('fecharAvisoRenovacao'),
+  escolherLogo: () => ipcRenderer.invoke('escolherLogo'),
+  backup: () => ipcRenderer.invoke('backup'),
+  imprimir: (opcoes) => ipcRenderer.invoke('imprimir', opcoes),
+  listarImpressoras: () => ipcRenderer.invoke('listarImpressoras'),
+  alertaTempo: (dados) => ipcRenderer.invoke('alertaTempo', dados),
+  versaoApp: () => ipcRenderer.invoke('versaoApp'),
+  verificarAtualizacao: () => ipcRenderer.invoke('verificarAtualizacao'),
+  baixarAtualizacao: () => ipcRenderer.invoke('baixarAtualizacao'),
+  instalarAtualizacao: () => ipcRenderer.invoke('instalarAtualizacao'),
+  aoAtualizar: (fn) => ipcRenderer.on('atualizacao', (_e, dados) => fn(dados)),
+  painelInfo: () => ipcRenderer.invoke('painelInfo'),
+  painelSistemaInfo: () => ipcRenderer.invoke('painelSistemaInfo'),
+  painelReiniciar: () => ipcRenderer.invoke('painelReiniciar'),
+  painelDiagnostico: () => ipcRenderer.invoke('painelDiagnostico'),
+  painelLiberarFirewall: () => ipcRenderer.invoke('painelLiberarFirewall'),
+  painelAbrirNoPC: (url) => ipcRenderer.invoke('painelAbrirNoPC', url),
+});

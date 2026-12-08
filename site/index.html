@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Caixa Boate — Sistema de Caixa para Boate e Casa Noturna</title>
+  <meta name="description" content="Sistema de caixa completo para boates e casas noturnas: comandas, Pix, controle de bebidas, comissões, painel no celular e relatórios. Funciona offline, ativação na hora." />
+  <meta name="keywords" content="sistema de caixa boate, caixa casa noturna, comanda eletrônica boate, controle de bebidas, pix boate, software para boate, sistema para casa noturna" />
+  <meta name="theme-color" content="#15121c" />
+  <meta name="author" content="Caixa Boate" />
+  <link rel="canonical" href="https://sistemaboate.com.br/" />
+  <link rel="icon" href="icone.ico" sizes="any" />
+  <link rel="icon" type="image/png" href="icone.png" />
+  <link rel="apple-touch-icon" href="icone.png" />
+  <!-- Open Graph / redes sociais -->
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="Caixa Boate" />
+  <meta property="og:title" content="Caixa Boate — Sistema de Caixa para Boate e Casa Noturna" />
+  <meta property="og:description" content="Comandas, Pix, controle de bebidas, comissões, painel no celular e relatórios. Funciona offline, ativação na hora." />
+  <meta property="og:url" content="https://sistemaboate.com.br/" />
+  <meta property="og:image" content="https://sistemaboate.com.br/compartilhar.png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="Caixa Boate — sistema de caixa para boate e casa noturna" />
+  <meta property="og:locale" content="pt_BR" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Caixa Boate — Sistema de Caixa para Boate e Casa Noturna" />
+  <meta name="twitter:description" content="Comandas, Pix, controle de bebidas, comissões, painel no celular e relatórios. Funciona offline, ativação na hora." />
+  <meta name="twitter:image" content="https://sistemaboate.com.br/compartilhar.png" />
+  <style>
+    :root { --fundo:#15121c; --painel:#1d1a26; --painel2:#272231; --borda:#352f44; --texto:#efeaf6; --suave:#a79fb6; --destaque:#a855f7; --destaque2:#7c3aed; --ok:#39d98a; }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body { margin:0; background:var(--fundo); color:var(--texto); font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; line-height:1.55; }
+    a { color:var(--destaque); text-decoration:none; }
+    .wrap { max-width:1080px; margin:0 auto; padding:0 20px; }
+    .btn { display:inline-block; padding:14px 26px; border-radius:12px; font-weight:700; font-size:16px; cursor:pointer; border:0; transition:transform .08s ease, box-shadow .2s ease; }
+    .btn:hover { transform:translateY(-1px); }
+    .btn-primario { background:linear-gradient(90deg,var(--destaque2),var(--destaque)); color:#fff; box-shadow:0 8px 24px rgba(124,58,237,.35); }
+    .btn-fantasma { background:transparent; color:var(--texto); border:1px solid var(--borda); }
+    .btn-fantasma:hover { border-color:var(--destaque); }
+    /* header */
+    header { position:sticky; top:0; z-index:10; background:rgba(21,18,28,.85); backdrop-filter:blur(10px); border-bottom:1px solid var(--borda); }
+    .nav { display:flex; align-items:center; gap:18px; padding:12px 0; }
+    .logo { display:flex; align-items:center; gap:10px; font-weight:800; font-size:18px; }
+    .logo img { width:34px; height:34px; border-radius:8px; }
+    .nav .links { margin-left:auto; display:flex; gap:22px; align-items:center; }
+    .nav .links a.txt { color:var(--suave); font-weight:600; }
+    .nav .links a.txt:hover { color:var(--texto); }
+    @media (max-width:720px){ .nav .links a.txt { display:none; } }
+    /* hero */
+    .hero { text-align:center; padding:72px 0 56px; background:radial-gradient(1200px 500px at 50% -10%, rgba(124,58,237,.22), transparent 70%); }
+    .hero .selo { display:inline-block; background:#2a2140; color:#d9c7ff; border-radius:999px; padding:5px 14px; font-size:13px; font-weight:600; margin-bottom:18px; }
+    .hero h1 { font-size:clamp(30px,5vw,50px); line-height:1.1; margin:0 0 16px; letter-spacing:-.5px; }
+    .hero h1 .grad { background:linear-gradient(90deg,#c084fc,#7c3aed); -webkit-background-clip:text; background-clip:text; color:transparent; }
+    .hero p.sub { font-size:clamp(16px,2.3vw,20px); color:var(--suave); max-width:680px; margin:0 auto 28px; }
+    .hero .ctas { display:flex; gap:14px; justify-content:center; flex-wrap:wrap; }
+    .hero .mini { margin-top:18px; color:var(--suave); font-size:14px; }
+    .hero .mini b { color:var(--texto); }
+    /* seções */
+    section { padding:56px 0; }
+    .tit { text-align:center; margin:0 auto 10px; font-size:clamp(24px,3.5vw,34px); }
+    .tit-sub { text-align:center; color:var(--suave); max-width:620px; margin:0 auto 38px; }
+    .grade { display:grid; grid-template-columns:repeat(4,1fr); gap:16px; }
+    @media (max-width:900px){ .grade { grid-template-columns:repeat(2,1fr); } }
+    @media (max-width:520px){ .grade { grid-template-columns:1fr; } }
+    .card { background:var(--painel); border:1px solid var(--borda); border-radius:16px; padding:22px; }
+    .card .ic { font-size:26px; margin-bottom:10px; }
+    .card h3 { margin:0 0 6px; font-size:17px; }
+    .card p { margin:0; color:var(--suave); font-size:14px; }
+    /* passos */
+    .passos { display:grid; grid-template-columns:repeat(3,1fr); gap:16px; }
+    @media (max-width:720px){ .passos { grid-template-columns:1fr; } }
+    .passo { background:var(--painel); border:1px solid var(--borda); border-radius:16px; padding:24px; text-align:center; }
+    .passo .n { width:40px; height:40px; border-radius:50%; background:linear-gradient(90deg,var(--destaque2),var(--destaque)); color:#fff; font-weight:800; display:grid; place-items:center; margin:0 auto 12px; }
+    /* planos */
+    .planos { display:grid; grid-template-columns:repeat(2,1fr); gap:20px; max-width:760px; margin:0 auto; }
+    @media (max-width:640px){ .planos { grid-template-columns:1fr; } }
+    .plano { background:var(--painel); border:1px solid var(--borda); border-radius:18px; padding:28px; position:relative; }
+    .plano.destaque { border-color:var(--destaque); box-shadow:0 10px 40px rgba(124,58,237,.25); }
+    .plano .fita { position:absolute; top:-12px; right:20px; background:linear-gradient(90deg,var(--destaque2),var(--destaque)); color:#fff; font-size:12px; font-weight:700; padding:4px 12px; border-radius:999px; }
+    .plano h3 { margin:0 0 4px; font-size:20px; }
+    .plano .preco { font-size:34px; font-weight:800; margin:8px 0 2px; }
+    .plano .preco small { font-size:15px; color:var(--suave); font-weight:600; }
+    .plano .obs { color:var(--suave); font-size:14px; margin-bottom:16px; }
+    .plano ul { list-style:none; padding:0; margin:0 0 20px; }
+    .plano li { padding:6px 0 6px 26px; position:relative; font-size:15px; }
+    .plano li::before { content:"✓"; color:var(--ok); position:absolute; left:0; font-weight:800; }
+    .plano .btn { width:100%; text-align:center; }
+    .cupomnota { text-align:center; color:var(--suave); font-size:14px; margin-top:18px; }
+    /* download */
+    .baixar { text-align:center; background:linear-gradient(180deg,var(--painel),var(--fundo)); border:1px solid var(--borda); border-radius:20px; padding:44px 24px; }
+    .baixar .ic { font-size:40px; }
+    /* faq */
+    .faq { max-width:760px; margin:0 auto; }
+    details { background:var(--painel); border:1px solid var(--borda); border-radius:12px; padding:4px 18px; margin-bottom:12px; }
+    summary { cursor:pointer; padding:14px 0; font-weight:600; list-style:none; }
+    summary::-webkit-details-marker { display:none; }
+    summary::after { content:"+"; float:right; color:var(--destaque); font-weight:800; font-size:20px; }
+    details[open] summary::after { content:"–"; }
+    details p { color:var(--suave); margin:0 0 14px; }
+    /* footer */
+    footer { border-top:1px solid var(--borda); padding:30px 0; color:var(--suave); font-size:14px; }
+    .footer-in { display:flex; justify-content:space-between; gap:12px; flex-wrap:wrap; align-items:center; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="wrap nav">
+      <div class="logo"><img src="icone.png" alt="Caixa Boate" /> Caixa Boate</div>
+      <div class="links">
+        <a class="txt" href="#recursos">Recursos</a>
+        <a class="txt" href="#planos">Planos</a>
+        <a class="txt" href="#baixar">Baixar</a>
+        <a class="btn btn-primario" style="padding:9px 18px;font-size:14px" href="https://vendas.sistemaboate.com.br">Comprar</a>
+      </div>
+    </div>
+  </header>
+
+  <!-- HERO -->
+  <div class="hero">
+    <div class="wrap">
+      <span class="selo">💜 Sistema completo para boates e casas noturnas</span>
+      <h1>O caixa da sua boate,<br><span class="grad">organizado e sem complicação.</span></h1>
+      <p class="sub">Comandas, Pix, controle de bebidas, comissões e relatórios — tudo em um programa que roda no seu computador, <b>funciona offline</b> e ativa na hora.</p>
+      <div class="ctas">
+        <a class="btn btn-primario" href="https://vendas.sistemaboate.com.br">Comprar o sistema</a>
+        <a class="btn btn-fantasma" href="#baixar">Baixar para testar</a>
+      </div>
+      <div class="mini">🖥️ <b>Windows</b> &nbsp;·&nbsp; 📴 Funciona <b>sem internet</b> &nbsp;·&nbsp; ⚡ Ativação <b>na hora</b></div>
+    </div>
+  </div>
+
+  <!-- RECURSOS -->
+  <section id="recursos">
+    <div class="wrap">
+      <h2 class="tit">Tudo que a sua casa precisa</h2>
+      <p class="tit-sub">Pensado para o dia a dia de boate: rápido no balcão, claro no fechamento e seguro para a dona.</p>
+      <div class="grade">
+        <div class="card"><div class="ic">🧾</div><h3>Comandas e caixa</h3><p>Abra e feche comandas num toque, com abertura e fechamento de caixa e conferência da dona.</p></div>
+        <div class="card"><div class="ic">💳</div><h3>Pix, cartão e dinheiro</h3><p>Receba em Pix, débito, crédito ou dinheiro — e divida uma comanda em várias formas.</p></div>
+        <div class="card"><div class="ic">🍾</div><h3>Controle de bebidas</h3><p>Entrada, saída e contagem do estoque, com a diferença (falta ou sobra) no fechamento.</p></div>
+        <div class="card"><div class="ic">💰</div><h3>Comissões</h3><p>Comissão das meninas e do gerente calculadas automaticamente, sem dor de cabeça.</p></div>
+        <div class="card"><div class="ic">📱</div><h3>Painel no celular</h3><p>A dona e o gerente acompanham o movimento e abrem comandas pelo celular, cada um com seu login.</p></div>
+        <div class="card"><div class="ic">📊</div><h3>Relatórios</h3><p>Fechamento do dia, vendas por forma de pagamento, bebidas e comissões, prontos para conferir.</p></div>
+        <div class="card"><div class="ic">🔒</div><h3>Licença por máquina</h3><p>Ativação segura, presa ao computador. Seus dados ficam só com você, no seu PC.</p></div>
+        <div class="card"><div class="ic">🔄</div><h3>Atualização automática</h3><p>Novas versões chegam sozinhas quando o programa abre com internet, sem perder nada.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- COMO FUNCIONA -->
+  <section style="background:var(--painel2)">
+    <div class="wrap">
+      <h2 class="tit">Começar é rápido</h2>
+      <p class="tit-sub">Em poucos minutos você está usando.</p>
+      <div class="passos">
+        <div class="passo"><div class="n">1</div><h3>Baixe e instale</h3><p>Baixe o instalador e instale no computador do caixa. Simples, como qualquer programa.</p></div>
+        <div class="passo"><div class="n">2</div><h3>Compre e ative</h3><p>Escolha o plano, pague no Pix e receba o código de ativação na hora, por e-mail e na tela.</p></div>
+        <div class="passo"><div class="n">3</div><h3>Use na mesma hora</h3><p>Cole o código e pronto: já pode abrir comandas e trabalhar, mesmo sem internet.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- PLANOS -->
+  <section id="planos">
+    <div class="wrap">
+      <h2 class="tit">Planos</h2>
+      <p class="tit-sub">Escolha o que combina com a sua casa. Pagamento por Pix, com ativação automática.</p>
+      <div class="planos">
+        <div class="plano">
+          <h3>Mensal</h3>
+          <div class="preco" id="preco-mensal">R$ 300,00 <small>/ mês</small></div>
+          <div class="obs">Renova a cada 30 dias</div>
+          <ul>
+            <li>Todos os recursos do sistema</li>
+            <li>Atualizações incluídas</li>
+            <li>Aviso de renovação dentro do programa</li>
+            <li>Ideal para começar</li>
+          </ul>
+          <a class="btn btn-fantasma" href="https://vendas.sistemaboate.com.br">Assinar o mensal</a>
+        </div>
+        <div class="plano destaque">
+          <div class="fita">Mais vantajoso</div>
+          <h3>Vitalício</h3>
+          <div class="preco" id="preco-vitalicio">R$ 5.000,00</div>
+          <div class="obs">Pague uma vez, use para sempre</div>
+          <ul>
+            <li>Todos os recursos do sistema</li>
+            <li>Atualizações incluídas</li>
+            <li>Sem mensalidade, sem vencimento</li>
+            <li>Melhor custo a longo prazo</li>
+          </ul>
+          <a class="btn btn-primario" href="https://vendas.sistemaboate.com.br">Comprar vitalício</a>
+        </div>
+      </div>
+      <p class="cupomnota">Tem um cupom de desconto? É só informar na hora da compra. 🎟️</p>
+    </div>
+  </section>
+
+  <!-- BAIXAR -->
+  <section id="baixar">
+    <div class="wrap">
+      <div class="baixar">
+        <div class="ic">⬇️</div>
+        <h2 class="tit" style="margin-bottom:8px">Baixe o sistema para Windows</h2>
+        <p class="tit-sub" style="margin-bottom:24px">Baixe e instale para conhecer. A compra libera a ativação — você não perde nada do que já cadastrou.</p>
+        <a class="btn btn-primario" href="https://github.com/ultralol2013/caixa-boate/releases/latest" rel="noopener">Baixar o instalador</a>
+        <p style="color:var(--suave);font-size:13px;margin-top:16px">Na página que abrir, baixe o arquivo <b>.exe</b> em "Assets". Windows 10 ou 11.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- FAQ -->
+  <section style="background:var(--painel2)">
+    <div class="wrap">
+      <h2 class="tit">Perguntas frequentes</h2>
+      <div class="faq" style="margin-top:28px">
+        <details><summary>Preciso de internet para usar?</summary><p>Não. O sistema funciona <b>offline</b>, no seu computador. A internet só é usada para comprar/ativar, baixar atualizações e abrir o painel no celular.</p></details>
+        <details><summary>Como faço o pagamento?</summary><p>Por <b>Pix</b>. Você escolhe o plano, paga e recebe o código de ativação na hora — por e-mail e na própria tela.</p></details>
+        <details><summary>Em quantos computadores posso usar?</summary><p>A ativação é por máquina. Cada computador tem o seu código. Precisa de mais de um? Fale com a gente.</p></details>
+        <details><summary>Meus dados ficam seguros?</summary><p>Sim. Tudo fica guardado <b>no seu próprio computador</b>, e a ativação é presa àquela máquina.</p></details>
+        <details><summary>E o plano mensal, como funciona?</summary><p>Vale 30 dias. Perto de vencer, o próprio programa avisa e você renova pelo Pix em poucos cliques (+30 dias).</p></details>
+      </div>
+    </div>
+  </section>
+
+  <!-- CTA final -->
+  <section style="text-align:center">
+    <div class="wrap">
+      <h2 class="tit">Pronto para organizar o seu caixa?</h2>
+      <p class="tit-sub">Comece hoje. Ativação na hora, suporte de verdade.</p>
+      <a class="btn btn-primario" href="https://vendas.sistemaboate.com.br">Comprar o sistema</a>
+    </div>
+  </section>
+
+  <footer>
+    <div class="wrap footer-in">
+      <div class="logo" style="font-size:16px"><img src="icone.png" alt="Caixa Boate" style="width:28px;height:28px"> Caixa Boate</div>
+      <div>© <span id="ano">2026</span> Caixa Boate · <a href="https://vendas.sistemaboate.com.br">Comprar</a> · <a href="#recursos">Recursos</a></div>
+    </div>
+  </footer>
+
+  <script>
+    document.getElementById('ano').textContent = new Date().getFullYear();
+    // Busca os preços ao vivo no servidor de vendas (se der, mantém sincronizado com o painel).
+    fetch('https://vendas.sistemaboate.com.br/api/planos')
+      .then((r) => r.json())
+      .then((d) => {
+        (d.planos || []).forEach((p) => {
+          if (p.id === 'mensal') document.getElementById('preco-mensal').innerHTML = p.preco_texto + ' <small>/ mês</small>';
+          if (p.id === 'vitalicio') document.getElementById('preco-vitalicio').textContent = p.preco_texto;
+        });
+      })
+      .catch(() => { /* se não conseguir, mantém os preços padrão da página */ });
+  </script>
+</body>
+</html>

@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#14121a">
+<title>Meu painel</title>
+<style>
+  :root { --fundo:#14121a; --painel:#1e1b27; --painel2:#282435; --borda:#39334a; --texto:#f1eef7; --suave:#a39cb5; --d1:#8a2be2; --d2:#c23bff; --ok:#2ecc71; --erro:#ff5a6e; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; background:var(--fundo); color:var(--texto); font:16px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  .tela { max-width:520px; margin:0 auto; padding:16px 16px 40px; }
+  .marca { text-align:center; padding:12px 0 4px; }
+  .marca img { max-width:140px; max-height:70px; object-fit:contain; display:block; margin:0 auto 6px; }
+  .marca b { font-size:15px; color:var(--suave); font-weight:500; }
+  h1 { font-size:22px; margin:8px 0 2px; }
+  .rotulo { color:var(--suave); font-size:13px; }
+  .cartao { background:var(--painel); border:1px solid var(--borda); border-radius:14px; padding:14px; margin-top:12px; }
+  .destaque { background:linear-gradient(135deg, var(--d1), var(--d2)); border:0; color:#fff; }
+  .destaque .rotulo { color:rgba(255,255,255,.85); }
+  .valor { font-size:32px; font-weight:700; letter-spacing:-.5px; }
+  .grade { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  .grade .cartao { margin-top:0; }
+  .medio { font-size:20px; font-weight:700; }
+  .linha { display:flex; justify-content:space-between; align-items:center; gap:10px; padding:10px 0; border-bottom:1px solid var(--borda); }
+  .linha:last-child { border-bottom:0; }
+  .tag { font-size:12px; padding:2px 8px; border-radius:99px; background:var(--painel2); color:var(--suave); margin-right:6px; }
+  .tag.pg { color:#e3b5ff; } .tag.com { color:#7fd6ff; } .tag.pag { color:var(--ok); }
+  .neg { color:var(--ok); }
+  input, select, button { font:inherit; color:inherit; }
+  input, select { width:100%; background:var(--fundo); border:1px solid var(--borda); border-radius:10px; padding:12px; }
+  label { display:block; font-size:13px; color:var(--suave); margin-top:12px; }
+  button { width:100%; margin-top:16px; padding:14px; border:0; border-radius:12px; background:linear-gradient(90deg, var(--d1), var(--d2)); color:#fff; font-weight:600; font-size:17px; }
+  button.sec { background:var(--painel2); border:1px solid var(--borda); font-weight:500; font-size:14px; padding:8px 12px; width:auto; margin:0; }
+  .erro { color:var(--erro); margin-top:10px; min-height:20px; }
+  .topo { display:flex; justify-content:space-between; align-items:center; }
+  .vazio { color:var(--suave); text-align:center; padding:16px 0; }
+  .ao-vivo { display:inline-block; width:8px; height:8px; border-radius:50%; background:var(--ok); margin-right:6px; animation:pulsa 2s infinite; }
+  @keyframes pulsa { 50% { opacity:.3; } }
+</style>
+</head>
+<body>
+<div class="tela" id="app"></div>
+<script>
+const app = document.getElementById('app');
+let marca = {};
+let dia = null;
+let timer = null;
+
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const brl = (c) => (Number(c || 0) / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+const hora = (iso) => new Date(iso).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+const data = (iso) => new Date(iso).toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit' });
+
+function cabecalho() {
+  return `<div class="marca">${marca.empresa_logo ? `<img src="${esc(marca.empresa_logo)}" alt="">` : ''}<b>${esc(marca.empresa_nome || '')}</b></div>`;
+}
+
+function telaLogin(msg = '') {
+  clearInterval(timer);
+  app.innerHTML = `${cabecalho()}
+    <div class="cartao">
+      <h1>Meu painel</h1>
+      <div class="rotulo">Acompanhe seus PG, comissões e o que você tem a receber.</div>
+      <form id="f">
+        <label>Seu código (ex.: M001) ou CPF<input name="login" autocomplete="username" autocapitalize="characters" required></label>
+        <label>Senha<input name="senha" type="password" autocomplete="current-password" required></label>
+        <button>Entrar</button>
+        <div class="erro" id="erro">${esc(msg)}</div>
+      </form>
+    </div>`;
+  document.getElementById('f').onsubmit = async (e) => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    const r = await fetch('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ login: f.get('login'), senha: f.get('senha') }) });
+    const d = await r.json();
+    if (!r.ok) return (document.getElementById('erro').textContent = d.erro || 'Não foi possível entrar.');
+    dia = null;
+    carregar();
+    timer = setInterval(carregar, 10000);
+  };
+}
+
+async function carregar() {
+  try {
+    const r = await fetch('/api/painel' + (dia ? '?dia=' + dia : ''), { cache: 'no-store' });
+    if (r.status === 401) return telaLogin('');
+    const d = await r.json();
+    desenhar(d);
+  } catch {
+    const aviso = document.getElementById('status');
+    if (aviso) aviso.innerHTML = '<span style="color:var(--erro)">Sem conexão com o caixa. Verifique o Wi-Fi.</span>';
+  }
+}
+
+function desenhar(d) {
+  const a = d.atual;
+  const r = a ? a.resumo : { pg: 0, comissao: 0, total: 0, qtd_pg: 0, pago: 0 };
+  const itens = a ? [
+    ...a.lancamentos.map((l) => ({ t: l.criado_em, html: `<div><span class="tag ${l.tipo === 'pg' ? 'pg' : 'com'}">${l.tipo === 'pg' ? 'PG' : 'Comissão'}</span>${esc(l.tipo === 'pg' ? '' : l.descricao.replace('Comissão de bebida: ', ''))}<div class="rotulo">${hora(l.criado_em)}</div></div><b>${brl(l.valor)}</b>` })),
+    ...a.pagamentos.map((p) => ({ t: p.criado_em, html: `<div><span class="tag pag">Recebido</span><div class="rotulo">${hora(p.criado_em)}</div></div><b class="neg">−${brl(p.valor)}</b>` })),
+  ].sort((x, y) => x.t.localeCompare(y.t)) : [];
+  const aberto = a && a.caixa && a.caixa.status === 'aberto';
+  app.innerHTML = `${cabecalho()}
+    <div class="topo">
+      <div><h1>Olá, ${esc(d.menina.nome)}</h1><div class="rotulo" id="status"><span class="ao-vivo"></span>Atualizado às ${hora(d.atualizado_em)}</div></div>
+      <button class="sec" id="sair">Sair</button>
+    </div>
+    <div class="cartao destaque">
+      <div class="rotulo">Total a receber</div>
+      <div class="valor">${brl(d.saldo.saldo)}</div>
+      <div class="rotulo">Já recebido no total: ${brl(d.saldo.pago)}</div>
+    </div>
+    <div class="cartao">
+      <label style="margin-top:0">Dia
+        <select id="dia">${d.dias.map((x) => `<option value="${x.id}" ${a && a.caixa && a.caixa.id === x.id ? 'selected' : ''}>${data(x.aberto_em)}${x.status === 'aberto' ? ' · hoje (aberto)' : ''} · ${brl(x.total)}</option>`).join('')}</select>
+      </label>
+    </div>
+    <div class="grade" style="margin-top:12px">
+      <div class="cartao"><div class="rotulo">PG (${r.qtd_pg})</div><div class="medio">${brl(r.pg)}</div></div>
+      <div class="cartao"><div class="rotulo">Comissões</div><div class="medio">${brl(r.comissao)}</div></div>
+    </div>
+    <div class="cartao"><div class="rotulo">Total ${aberto ? 'desta noite (até agora)' : 'do dia'}</div><div class="medio">${brl(r.total)}</div>
+      ${r.pago ? `<div class="rotulo">Recebido neste dia: ${brl(r.pago)}</div>` : ''}</div>
+    <div class="cartao">
+      <div class="rotulo" style="margin-bottom:4px">Lançamentos</div>
+      ${itens.length ? itens.map((i) => `<div class="linha">${i.html}</div>`).join('') : '<div class="vazio">Nenhum lançamento neste dia.</div>'}
+    </div>
+    <p class="rotulo" style="text-align:center;margin-top:18px">Os valores são lançados pela gerência. Dúvidas? Fale com a gerente.</p>`;
+  document.getElementById('dia').onchange = (e) => { dia = e.target.value; carregar(); };
+  document.getElementById('sair').onclick = async () => { await fetch('/api/sair', { method: 'POST' }); telaLogin(); };
+}
+
+(async () => {
+  try { marca = await (await fetch('/api/marca')).json(); } catch {}
+  const r = await fetch('/api/painel', { cache: 'no-store' });
+  if (r.ok) {
+    desenhar(await r.json());
+    timer = setInterval(carregar, 10000);
+  } else telaLogin();
+})();
+</script>
+</body>
+</html>

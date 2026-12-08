@@ -1,0 +1,378 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Caixa Boate — Administração</title>
+  <style>
+    :root { --fundo:#15121c; --painel:#1d1a26; --painel2:#272231; --borda:#352f44; --texto:#efeaf6; --suave:#a79fb6; --destaque:#a855f7; --destaque2:#7c3aed; --ok:#39d98a; --erro:#ff6b6b; --aviso:#ffc34d; }
+    * { box-sizing: border-box; }
+    body { margin:0; background:linear-gradient(180deg,#1b1526,#15121c); color:var(--texto); font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; min-height:100vh; }
+    a { color:var(--destaque); }
+    .caixa { max-width:980px; margin:0 auto; padding:20px 16px 60px; }
+    .topo { display:flex; align-items:center; gap:12px; margin:6px 0 18px; flex-wrap:wrap; }
+    .topo h1 { font-size:1.4rem; margin:0; }
+    .topo .espaco { flex:1; }
+    h2 { font-size:1.1rem; margin:0 0 12px; }
+    .cartao { background:var(--painel); border:1px solid var(--borda); border-radius:14px; padding:16px; margin-bottom:16px; }
+    label { display:block; margin:10px 0 4px; color:var(--suave); font-size:14px; }
+    input[type=text], input[type=email], input[type=password], input[type=number], input[type=date], select {
+      width:100%; padding:11px; border-radius:10px; border:1px solid var(--borda); background:#0f0d15; color:var(--texto); font-size:15px; }
+    .btn { padding:11px 16px; border:0; border-radius:10px; background:linear-gradient(90deg,var(--destaque2),var(--destaque)); color:#fff; font-size:15px; font-weight:700; cursor:pointer; }
+    .btn.secund { background:#2a2334; color:var(--texto); border:1px solid var(--borda); }
+    .btn.perigo { background:#3a1f26; color:#ffb3b3; border:1px solid #5a2a33; }
+    .btn:disabled { opacity:.6; cursor:default; }
+    .btn.pequeno { padding:7px 11px; font-size:13px; }
+    .linha { display:flex; gap:10px; flex-wrap:wrap; align-items:flex-end; }
+    .linha > div { flex:1; min-width:140px; }
+    .erro { color:var(--erro); margin-top:8px; min-height:18px; }
+    .ok { color:var(--ok); }
+    .grid3 { display:grid; grid-template-columns:repeat(3,1fr); gap:12px; }
+    .tile { background:var(--painel2); border:1px solid var(--borda); border-radius:12px; padding:14px; }
+    .tile .n { font-size:1.5rem; font-weight:800; }
+    .tile .r { color:var(--suave); font-size:13px; }
+    table { width:100%; border-collapse:collapse; font-size:13px; }
+    th, td { text-align:left; padding:8px 8px; border-bottom:1px solid var(--borda); vertical-align:top; }
+    th { color:var(--suave); font-weight:600; }
+    .pill { display:inline-block; border-radius:999px; padding:2px 9px; font-size:12px; }
+    .pill.aprovado { background:#12341f; color:#9cf0c0; }
+    .pill.pendente { background:#33300f; color:#ffe18a; }
+    .pill.recusado { background:#3a1f26; color:#ffb3b3; }
+    .mono { font-family:ui-monospace,monospace; }
+    .selo { display:inline-block; background:#2a2140; color:#d9c7ff; border-radius:999px; padding:2px 10px; font-size:12px; }
+    .aviso { background:#2a230f; border:1px solid var(--aviso); color:#ffe9b8; border-radius:10px; padding:10px 12px; font-size:14px; }
+    .sucesso { background:#12290f; border:1px solid var(--ok); color:#cdffdd; border-radius:10px; padding:10px 12px; font-size:14px; }
+    .escondido { display:none; }
+    .resp { overflow-x:auto; }
+    .peq { font-size:12px; color:var(--suave); }
+    .codigo { word-break:break-all; background:#101a12; border:1px solid var(--ok); color:#d6ffe6; border-radius:10px; padding:10px; font-family:ui-monospace,monospace; font-size:12px; margin-top:8px; }
+    @media (max-width:640px){ .grid3{grid-template-columns:1fr} .linha>div{min-width:100%} }
+  </style>
+</head>
+<body>
+  <div class="caixa">
+
+    <!-- LOGIN -->
+    <div id="tela-login">
+      <div class="topo"><h1>Caixa Boate — Administração</h1></div>
+      <div class="cartao" style="max-width:420px">
+        <h2 id="login-titulo">Entrar no painel</h2>
+        <p class="peq" id="login-aviso"></p>
+        <label>Senha</label>
+        <input id="senha" type="password" placeholder="Sua senha" autocomplete="current-password" />
+        <label id="label-conf" class="escondido">Repita a senha</label>
+        <input id="senha2" type="password" class="escondido" placeholder="Repita a senha" autocomplete="new-password" />
+        <button class="btn" id="btn-entrar" style="margin-top:14px;width:100%">Entrar</button>
+        <div class="erro" id="login-erro"></div>
+      </div>
+    </div>
+
+    <!-- PAINEL -->
+    <div id="tela-painel" class="escondido">
+      <div class="topo">
+        <h1 id="t-empresa">Caixa Boate</h1>
+        <span class="selo">Administração</span>
+        <div class="espaco"></div>
+        <button class="btn secund pequeno" id="btn-sair">Sair</button>
+      </div>
+
+      <div id="avisos"></div>
+
+      <!-- RESUMO -->
+      <div class="grid3" id="resumo"></div>
+
+      <!-- MERCADO PAGO -->
+      <div class="cartao">
+        <h2>Mercado Pago</h2>
+        <p class="peq">Cole aqui o <b>Access Token de produção</b>. Ele fica guardado só no servidor e nunca aparece de volta na tela.</p>
+        <div id="mp-estado" class="peq"></div>
+        <label>Access Token</label>
+        <input id="mp-token" type="password" placeholder="APP_USR-..." autocomplete="off" />
+        <div class="linha" style="margin-top:10px">
+          <button class="btn" id="btn-mp">Salvar token</button>
+          <button class="btn secund" id="btn-mp-limpar">Remover token (voltar ao modo teste)</button>
+        </div>
+        <div class="erro" id="mp-erro"></div>
+      </div>
+
+      <!-- E-MAIL (CLOUDFLARE) -->
+      <div class="cartao">
+        <h2>Notificações por e-mail</h2>
+        <p class="peq">Envia o código de ativação ao cliente na compra e avisa o vencimento do plano mensal. Usa a Cloudflare. O token fica só no servidor.</p>
+        <div id="email-estado" class="peq"></div>
+        <div class="linha">
+          <div><label>Account ID da Cloudflare</label><input id="cf-conta" type="text" placeholder="8fae71e5..."></div>
+          <div><label>Remetente (de quem sai o e-mail)</label><input id="cf-remetente" type="text" placeholder="vendas@email.sistemaboate.com.br"></div>
+        </div>
+        <label>Endereço da página de compra (aparece nos e-mails)</label>
+        <input id="cf-site" type="text" placeholder="https://vendas.sistemaboate.com.br">
+        <label>API Token da Cloudflare</label>
+        <input id="cf-token" type="password" placeholder="deixe em branco para não mudar" autocomplete="off">
+        <div class="linha" style="margin-top:10px"><button class="btn" id="btn-email">Salvar e-mail</button></div>
+        <div class="erro" id="email-erro"></div>
+        <hr style="border-color:var(--borda);margin:14px 0">
+        <label>Enviar um e-mail de teste para:</label>
+        <div class="linha"><div><input id="cf-teste" type="email" placeholder="seu@email.com"></div>
+          <div style="flex:0"><label>&nbsp;</label><button class="btn secund" id="btn-email-teste">Enviar teste</button></div></div>
+        <div class="erro" id="email-teste-msg"></div>
+      </div>
+
+      <!-- PLANOS -->
+      <div class="cartao">
+        <h2>Planos e preços</h2>
+        <div id="planos"></div>
+        <div class="erro" id="plano-erro"></div>
+      </div>
+
+      <!-- CUPONS -->
+      <div class="cartao">
+        <h2>Cupons de desconto</h2>
+        <div class="linha">
+          <div><label>Código</label><input id="c-cod" type="text" placeholder="BEMVINDO" /></div>
+          <div><label>Tipo</label><select id="c-tipo"><option value="percentual">% (porcentagem)</option><option value="fixo">R$ (valor fixo)</option></select></div>
+          <div><label>Valor</label><input id="c-valor" type="text" placeholder="10" /></div>
+          <div><label>Máx. de usos (0 = ilimitado)</label><input id="c-max" type="number" min="0" value="0" /></div>
+          <div><label>Validade (opcional)</label><input id="c-val" type="date" /></div>
+          <div style="flex:0"><label>&nbsp;</label><button class="btn" id="btn-cupom">Salvar cupom</button></div>
+        </div>
+        <div class="erro" id="cupom-erro"></div>
+        <div class="resp" style="margin-top:10px"><table id="tab-cupons"></table></div>
+      </div>
+
+      <!-- ATIVAÇÃO MANUAL -->
+      <div class="cartao">
+        <h2>Gerar ativação manual</h2>
+        <p class="peq">Para liberar um cliente que pagou por fora, ou para suporte. Gera o código na hora (sem cobrança).</p>
+        <div class="linha">
+          <div><label>Código da máquina</label><input id="m-maq" type="text" class="mono" placeholder="XXXXX-XXXXX-XXXXX-XXXXX" /></div>
+          <div><label>Plano</label><select id="m-plano"></select></div>
+          <div><label>E-mail (opcional)</label><input id="m-email" type="email" placeholder="cliente@email.com" /></div>
+          <div style="flex:0"><label>&nbsp;</label><button class="btn" id="btn-manual">Gerar</button></div>
+        </div>
+        <div class="erro" id="manual-erro"></div>
+        <div id="manual-cod" class="codigo escondido"></div>
+      </div>
+
+      <!-- VENDAS -->
+      <div class="cartao">
+        <h2>Vendas e ativações</h2>
+        <div class="resp"><table id="tab-vendas"></table></div>
+      </div>
+
+      <!-- SENHA -->
+      <div class="cartao">
+        <h2>Trocar a senha do painel</h2>
+        <div class="linha">
+          <div><label>Senha atual</label><input id="s-atual" type="password" autocomplete="off" /></div>
+          <div><label>Nova senha</label><input id="s-nova" type="password" autocomplete="off" /></div>
+          <div style="flex:0"><label>&nbsp;</label><button class="btn secund" id="btn-senha">Trocar</button></div>
+        </div>
+        <div class="erro" id="senha-erro"></div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const $ = (s) => document.querySelector(s);
+    let primeira = false, estado = null;
+
+    async function api(metodo, caminho, corpo) {
+      const r = await fetch(caminho, { method: metodo, headers: corpo ? { 'Content-Type': 'application/json' } : {}, body: corpo ? JSON.stringify(corpo) : undefined });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok || (d && d.erro)) throw new Error((d && d.erro) || ('Erro ' + r.status));
+      return d;
+    }
+    const money = (c) => (c / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+    const dataBr = (iso) => iso ? new Date(iso).toLocaleString('pt-BR') : '—';
+
+    // ---------- login ----------
+    async function verSessao() {
+      const s = await api('GET', '/api/admin/sessao');
+      $('#t-empresa').textContent = s.empresa || 'Caixa Boate';
+      if (s.logado) return abrirPainel();
+      primeira = !s.tem_senha;
+      $('#login-titulo').textContent = primeira ? 'Criar a senha do painel' : 'Entrar no painel';
+      $('#login-aviso').textContent = primeira ? 'É a primeira vez. Escolha uma senha (mínimo 6 caracteres) — ela será a senha do seu painel.' : '';
+      $('#label-conf').classList.toggle('escondido', !primeira);
+      $('#senha2').classList.toggle('escondido', !primeira);
+      $('#btn-entrar').textContent = primeira ? 'Criar senha e entrar' : 'Entrar';
+    }
+
+    $('#btn-entrar').onclick = async () => {
+      $('#login-erro').textContent = '';
+      const senha = $('#senha').value;
+      if (primeira && senha !== $('#senha2').value) { $('#login-erro').textContent = 'As senhas não são iguais.'; return; }
+      $('#btn-entrar').disabled = true;
+      try { await api('POST', '/api/admin/login', { senha }); await abrirPainel(); }
+      catch (e) { $('#login-erro').textContent = e.message; }
+      finally { $('#btn-entrar').disabled = false; }
+    };
+    $('#senha2').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#btn-entrar').click(); });
+    $('#senha').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#btn-entrar').click(); });
+
+    $('#btn-sair').onclick = async () => { await api('POST', '/api/admin/logout'); location.reload(); };
+
+    // ---------- painel ----------
+    async function abrirPainel() {
+      $('#tela-login').classList.add('escondido');
+      $('#tela-painel').classList.remove('escondido');
+      await carregar();
+    }
+
+    async function carregar() {
+      estado = await api('GET', '/api/admin/estado');
+      $('#t-empresa').textContent = estado.empresa || 'Caixa Boate';
+      pintarAvisos(); pintarResumo(); pintarMp(); pintarEmail(); pintarPlanos(); pintarCupons(); pintarVendas(); pintarPlanosSelect();
+    }
+
+    function pintarEmail() {
+      $('#email-estado').innerHTML = estado.email_configurado
+        ? '✅ E-mail configurado. Token: <span class="mono">' + (estado.email_mascara || '••••') + '</span>'
+        : '🟡 E-mail ainda não configurado — o cliente não recebe o código por e-mail.';
+      $('#cf-conta').value = estado.cloudflare_conta || '';
+      $('#cf-remetente').value = estado.email_remetente || '';
+      $('#cf-site').value = estado.site_url || '';
+    }
+
+    $('#btn-email').onclick = async () => {
+      $('#email-erro').textContent = '';
+      const corpo = { conta: $('#cf-conta').value.trim(), remetente: $('#cf-remetente').value.trim(), site_url: $('#cf-site').value.trim() };
+      const tk = $('#cf-token').value.trim(); if (tk) corpo.token = tk;
+      try { const d = await api('POST', '/api/admin/email', corpo); $('#cf-token').value = ''; estado.email_configurado = d.email_configurado; estado.email_mascara = d.email_mascara; estado.cloudflare_conta = corpo.conta; estado.email_remetente = corpo.remetente; estado.site_url = corpo.site_url; pintarEmail(); pintarAvisos(); $('#email-erro').innerHTML = '<span class="ok">E-mail salvo.</span>'; }
+      catch (e) { $('#email-erro').textContent = e.message; }
+    };
+    $('#btn-email-teste').onclick = async () => {
+      $('#email-teste-msg').textContent = '';
+      const para = $('#cf-teste').value.trim();
+      if (!para) { $('#email-teste-msg').textContent = 'Informe um e-mail.'; return; }
+      $('#btn-email-teste').disabled = true;
+      try { await api('POST', '/api/admin/email-teste', { para }); $('#email-teste-msg').innerHTML = '<span class="ok">Enviado! Veja a caixa de entrada (e o spam).</span>'; }
+      catch (e) { $('#email-teste-msg').textContent = e.message; }
+      finally { $('#btn-email-teste').disabled = false; }
+    };
+
+    function pintarAvisos() {
+      const a = [];
+      if (!estado.chave_ativacao_ok) a.push('<div class="aviso">⚠️ A <b>chave de ativação</b> não está configurada no servidor (PRIVATE_KEY_PEM). Sem ela, as ativações não são geradas. Configure antes de vender.</div>');
+      if (!estado.mp_configurado) a.push('<div class="aviso">⚠️ O <b>Mercado Pago</b> ainda não foi configurado. As compras estão em <b>modo de teste</b> (aprovam sozinhas). Cole seu token de produção abaixo.</div>');
+      $('#avisos').innerHTML = a.join('');
+    }
+
+    function pintarResumo() {
+      const r = estado.resumo;
+      $('#resumo').innerHTML = `
+        <div class="tile"><div class="n">${r.aprovadas}</div><div class="r">ativações aprovadas</div></div>
+        <div class="tile"><div class="n">${r.receita_texto}</div><div class="r">receita (aprovadas)</div></div>
+        <div class="tile"><div class="n">${r.total_vendas}</div><div class="r">tentativas de compra</div></div>`;
+    }
+
+    function pintarMp() {
+      $('#mp-estado').innerHTML = estado.mp_configurado
+        ? (estado.mp_por_ambiente ? '✅ Configurado por variável de ambiente no servidor.' : '✅ Token salvo: <span class="mono">' + (estado.mp_mascara || '••••') + '</span>')
+        : '🟡 Sem token — modo de teste.';
+    }
+
+    $('#btn-mp').onclick = async () => {
+      $('#mp-erro').textContent = '';
+      const token = $('#mp-token').value.trim();
+      if (!token) { $('#mp-erro').textContent = 'Cole o token.'; return; }
+      try { const d = await api('POST', '/api/admin/mp-token', { token }); $('#mp-token').value = ''; estado.mp_configurado = d.mp_configurado; estado.mp_mascara = d.mp_mascara; estado.mp_por_ambiente = false; pintarMp(); pintarAvisos(); }
+      catch (e) { $('#mp-erro').textContent = e.message; }
+    };
+    $('#btn-mp-limpar').onclick = async () => {
+      try { const d = await api('POST', '/api/admin/mp-token', { token: '' }); estado.mp_configurado = d.mp_configurado; estado.mp_mascara = ''; pintarMp(); pintarAvisos(); }
+      catch (e) { $('#mp-erro').textContent = e.message; }
+    };
+
+    function pintarPlanos() {
+      const el = $('#planos');
+      el.innerHTML = Object.entries(estado.planos).map(([id, p]) => `
+        <div class="linha" style="margin-bottom:10px" data-id="${id}">
+          <div><label>Nome</label><input type="text" class="p-nome" value="${p.nome.replace(/"/g,'&quot;')}"></div>
+          <div><label>Preço (R$)</label><input type="text" class="p-preco" value="${(p.preco/100).toFixed(2).replace('.',',')}"></div>
+          <div style="flex:0"><label>Ativo</label><input type="checkbox" class="p-ativo" ${p.ativo ? 'checked' : ''} style="width:22px;height:22px"></div>
+          <div style="flex:0"><label>&nbsp;</label><button class="btn pequeno p-salvar">Salvar</button></div>
+          <div style="flex:2"><label>&nbsp;</label><span class="peq">${p.dias ? 'Mensal — vence em ' + p.dias + ' dias' : 'Vitalício — sem prazo'}</span></div>
+        </div>`).join('');
+      el.querySelectorAll('.linha').forEach((row) => {
+        row.querySelector('.p-salvar').onclick = async () => {
+          $('#plano-erro').textContent = '';
+          try {
+            const d = await api('POST', '/api/admin/plano', { id: row.dataset.id, nome: row.querySelector('.p-nome').value, preco_reais: row.querySelector('.p-preco').value, ativo: row.querySelector('.p-ativo').checked });
+            estado.planos = d.planos; $('#plano-erro').innerHTML = '<span class="ok">Plano salvo.</span>'; pintarPlanosSelect();
+          } catch (e) { $('#plano-erro').textContent = e.message; }
+        };
+      });
+    }
+
+    function pintarPlanosSelect() {
+      $('#m-plano').innerHTML = Object.entries(estado.planos).map(([id, p]) => `<option value="${id}">${p.nome} (${money(p.preco)})</option>`).join('');
+    }
+
+    function pintarCupons() {
+      const c = estado.cupons || {};
+      const linhas = Object.entries(c).map(([cod, x]) => `
+        <tr>
+          <td class="mono">${cod}</td>
+          <td>${x.tipo === 'percentual' ? x.valor + '%' : money(x.valor)}</td>
+          <td>${x.usos || 0}${x.max_usos ? ' / ' + x.max_usos : ''}</td>
+          <td>${x.validade || '—'}</td>
+          <td>${x.ativo === false ? '<span class="pill recusado">desligado</span>' : '<span class="pill aprovado">ativo</span>'}</td>
+          <td style="white-space:nowrap">
+            <button class="btn pequeno secund c-toggle" data-cod="${cod}" data-ativo="${x.ativo === false ? '1' : '0'}">${x.ativo === false ? 'Ligar' : 'Desligar'}</button>
+            <button class="btn pequeno perigo c-del" data-cod="${cod}">Excluir</button>
+          </td>
+        </tr>`).join('');
+      $('#tab-cupons').innerHTML = `<tr><th>Código</th><th>Desconto</th><th>Usos</th><th>Validade</th><th>Status</th><th></th></tr>` + (linhas || '<tr><td colspan="6" class="peq">Nenhum cupom ainda.</td></tr>');
+      $('#tab-cupons').querySelectorAll('.c-toggle').forEach((b) => b.onclick = async () => {
+        try { const d = await api('POST', '/api/admin/cupom-ativo', { codigo: b.dataset.cod, ativo: b.dataset.ativo }); estado.cupons = d.cupons; pintarCupons(); } catch (e) { $('#cupom-erro').textContent = e.message; }
+      });
+      $('#tab-cupons').querySelectorAll('.c-del').forEach((b) => b.onclick = async () => {
+        if (!confirm('Excluir o cupom ' + b.dataset.cod + '?')) return;
+        try { const d = await api('POST', '/api/admin/cupom-remover', { codigo: b.dataset.cod }); estado.cupons = d.cupons; pintarCupons(); } catch (e) { $('#cupom-erro').textContent = e.message; }
+      });
+    }
+
+    $('#btn-cupom').onclick = async () => {
+      $('#cupom-erro').textContent = '';
+      try {
+        const d = await api('POST', '/api/admin/cupom', { codigo: $('#c-cod').value, tipo: $('#c-tipo').value, valor: $('#c-valor').value, max_usos: $('#c-max').value, validade: $('#c-val').value });
+        estado.cupons = d.cupons; $('#c-cod').value = ''; $('#c-valor').value = ''; $('#c-max').value = '0'; $('#c-val').value = '';
+        $('#cupom-erro').innerHTML = '<span class="ok">Cupom salvo.</span>'; pintarCupons();
+      } catch (e) { $('#cupom-erro').textContent = e.message; }
+    };
+
+    $('#btn-manual').onclick = async () => {
+      $('#manual-erro').textContent = ''; $('#manual-cod').classList.add('escondido');
+      try {
+        const d = await api('POST', '/api/admin/ativacao-manual', { codigo_maquina: $('#m-maq').value, plano: $('#m-plano').value, email: $('#m-email').value });
+        $('#manual-cod').textContent = d.ativacao + (d.validade ? '  (vale até ' + d.validade + ')' : '  (vitalício)');
+        $('#manual-cod').classList.remove('escondido'); carregar();
+      } catch (e) { $('#manual-erro').textContent = e.message; }
+    };
+
+    function pintarVendas() {
+      const linhas = estado.vendas.map((v) => `
+        <tr>
+          <td>${dataBr(v.criado_em)}</td>
+          <td>${v.plano_nome}${v.manual ? ' <span class="peq">(manual)</span>' : ''}${v.simulado ? ' <span class="peq">(teste)</span>' : ''}</td>
+          <td class="mono">${v.codigo_maquina}</td>
+          <td>${v.email || '—'}</td>
+          <td>${v.cupom || '—'}</td>
+          <td>${v.valor_texto}</td>
+          <td><span class="pill ${v.status}">${v.status}</span></td>
+          <td>${v.validade || (v.status === 'aprovado' ? 'vitalício' : '—')}</td>
+        </tr>`).join('');
+      $('#tab-vendas').innerHTML = `<tr><th>Quando</th><th>Plano</th><th>Máquina</th><th>E-mail</th><th>Cupom</th><th>Valor</th><th>Status</th><th>Validade</th></tr>` + (linhas || '<tr><td colspan="8" class="peq">Nenhuma venda ainda.</td></tr>');
+    }
+
+    $('#btn-senha').onclick = async () => {
+      $('#senha-erro').textContent = '';
+      try { await api('POST', '/api/admin/senha', { atual: $('#s-atual').value, nova: $('#s-nova').value }); $('#s-atual').value = ''; $('#s-nova').value = ''; $('#senha-erro').innerHTML = '<span class="ok">Senha trocada.</span>'; }
+      catch (e) { $('#senha-erro').textContent = e.message; }
+    };
+
+    verSessao().catch((e) => { $('#login-erro').textContent = 'Erro: ' + e.message; });
+  </script>
+</body>
+</html>

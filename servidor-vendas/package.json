@@ -1,0 +1,12 @@
+{
+  "name": "caixa-boate-vendas",
+  "version": "1.0.0",
+  "description": "Servidor de vendas e ativacao do Caixa Boate (Mercado Pago, sem webhook).",
+  "private": true,
+  "main": "servidor.js",
+  "scripts": {
+    "start": "node servidor.js",
+    "test": "node teste.js && node teste_fluxo.js && node teste_admin.js && node teste_renovacao.js && node teste_renovacao_fim.js && node teste_email.js"
+  },
+  "engines": { "node": ">=18" }
+}
