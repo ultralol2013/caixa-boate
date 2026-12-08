@@ -1,0 +1,6 @@
+node_modules/
+dist/
+*.db
+# chave privada e histórico de ativações: nunca versionar nem distribuir
+gerador/
+*.pem

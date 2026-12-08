@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Caixa Boate — Comprar</title>
+  <style>
+    :root { --fundo:#15121c; --painel:#1d1a26; --painel2:#272231; --borda:#352f44; --texto:#efeaf6; --suave:#a79fb6; --destaque:#a855f7; --destaque2:#7c3aed; --ok:#39d98a; --erro:#ff6b6b; }
+    * { box-sizing: border-box; }
+    body { margin:0; background:linear-gradient(180deg,#1b1526,#15121c); color:var(--texto); font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; min-height:100vh; }
+    .caixa { max-width:560px; margin:0 auto; padding:24px 16px 48px; }
+    h1 { font-size:1.5rem; margin:8px 0 2px; }
+    .sub { color:var(--suave); margin:0 0 20px; }
+    .cartao { background:var(--painel); border:1px solid var(--borda); border-radius:14px; padding:16px; margin-bottom:16px; }
+    .plano { display:flex; align-items:center; gap:12px; border:1px solid var(--borda); border-radius:12px; padding:14px; margin-bottom:10px; cursor:pointer; }
+    .plano.sel { border-color:var(--destaque); background:var(--painel2); }
+    .plano input { accent-color:var(--destaque); width:20px; height:20px; }
+    .plano .nome { font-weight:600; }
+    .plano .preco { margin-left:auto; font-size:1.15rem; font-weight:700; }
+    .plano .obs { color:var(--suave); font-size:13px; }
+    label { display:block; margin:12px 0 4px; color:var(--suave); font-size:14px; }
+    input[type=text], input[type=email] { width:100%; padding:12px; border-radius:10px; border:1px solid var(--borda); background:#0f0d15; color:var(--texto); font-size:16px; }
+    input[type=text]#maq { text-transform:uppercase; letter-spacing:1px; font-family:ui-monospace,monospace; }
+    .btn { width:100%; padding:14px; border:0; border-radius:12px; background:linear-gradient(90deg,var(--destaque2),var(--destaque)); color:#fff; font-size:17px; font-weight:700; cursor:pointer; margin-top:16px; }
+    .btn:disabled { opacity:.6; cursor:default; }
+    .erro { color:var(--erro); margin-top:10px; min-height:20px; }
+    .resumo { display:flex; justify-content:space-between; margin-top:10px; color:var(--suave); }
+    .resumo b { color:var(--texto); }
+    .qr { text-align:center; }
+    .qr img { width:230px; height:230px; background:#fff; border-radius:12px; padding:8px; }
+    .copia { word-break:break-all; background:#0f0d15; border:1px solid var(--borda); border-radius:10px; padding:10px; font-family:ui-monospace,monospace; font-size:12px; margin-top:10px; }
+    .ativ { font-family:ui-monospace,monospace; font-size:14px; word-break:break-all; background:#101a12; border:1px solid var(--ok); color:#d6ffe6; border-radius:10px; padding:14px; }
+    .escondido { display:none; }
+    .aguardando { color:var(--suave); display:flex; align-items:center; gap:10px; margin-top:12px; }
+    .ponto { width:10px;height:10px;border-radius:50%;background:var(--destaque);animation:p 1s infinite alternate; }
+    @keyframes p { from{opacity:.3} to{opacity:1} }
+    .selo { display:inline-block; background:#2a2140; color:#d9c7ff; border-radius:999px; padding:2px 10px; font-size:12px; }
+  </style>
+</head>
+<body>
+  <div class="caixa">
+    <h1 id="titulo">Caixa Boate</h1>
+    <p class="sub">Compra do sistema e ativação na hora.</p>
+
+    <div id="simaviso" class="cartao escondido"><span class="selo">Modo de teste</span> O Mercado Pago ainda não foi configurado: a compra será <b>simulada</b> (aprova sozinha) só para você ver o funcionamento.</div>
+
+    <div id="etapa-compra">
+      <div class="cartao">
+        <div id="planos"></div>
+      </div>
+      <div class="cartao">
+        <label>Código da máquina (aparece na tela de ativação do programa)</label>
+        <input id="maq" type="text" placeholder="XXXXX-XXXXX-XXXXX-XXXXX" autocomplete="off" />
+        <label>Cupom de desconto (opcional)</label>
+        <input id="cupom" type="text" placeholder="Se tiver um cupom, digite aqui" autocomplete="off" />
+        <label>Seu e-mail (para o comprovante)</label>
+        <input id="email" type="email" placeholder="voce@email.com" />
+        <div class="resumo"><span>Total</span><b id="total">—</b></div>
+        <button class="btn" id="comprar">Comprar e pagar</button>
+        <div class="erro" id="erro"></div>
+      </div>
+    </div>
+
+    <div id="etapa-pagar" class="escondido">
+      <div class="cartao qr">
+        <h2 style="margin-top:0">Pague com Pix</h2>
+        <div class="resumo" style="justify-content:center"><b id="valorpagar"></b></div>
+        <img id="qrimg" class="escondido" alt="QR Code Pix" />
+        <div id="copia" class="copia escondido"></div>
+        <p class="sub" style="margin-top:12px">Abra o app do seu banco, escolha <b>Pix</b> e leia o QR Code (ou copie o código acima). Assim que o pagamento cair, a ativação aparece aqui sozinha.</p>
+        <div class="aguardando" id="aguardando"><span class="ponto"></span> Aguardando o pagamento…</div>
+      </div>
+    </div>
+
+    <div id="etapa-pronto" class="escondido">
+      <div class="cartao">
+        <h2 style="margin-top:0;color:var(--ok)">Pagamento confirmado! 🎉</h2>
+        <p>Copie o código de ativação abaixo e cole no programa, na tela <b>Ativação do sistema</b>:</p>
+        <div class="ativ" id="codigo"></div>
+        <button class="btn" id="copiar">Copiar código de ativação</button>
+        <p class="sub" id="validadetxt" style="margin-top:12px"></p>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const $ = (s) => document.querySelector(s);
+    let planos = [], planoSel = null, vendaId = null, timer = null;
+
+    async function api(metodo, caminho, corpo) {
+      const r = await fetch(caminho, { method: metodo, headers: { 'Content-Type': 'application/json' }, body: corpo ? JSON.stringify(corpo) : undefined });
+      const d = await r.json();
+      if (d && d.erro) throw new Error(d.erro);
+      return d;
+    }
+    const money = (c) => (c / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+
+    function pintarPlanos() {
+      $('#planos').innerHTML = planos.map((p, i) => `
+        <label class="plano ${i === 0 ? 'sel' : ''}" data-id="${p.id}">
+          <input type="radio" name="plano" value="${p.id}" ${i === 0 ? 'checked' : ''}>
+          <div><div class="nome">${p.nome}</div><div class="obs">${p.mensal ? 'Renova a cada 30 dias' : 'Pague uma vez, use para sempre'}</div></div>
+          <div class="preco">${p.preco_texto}</div>
+        </label>`).join('');
+      planoSel = planos[0];
+      document.querySelectorAll('.plano').forEach((el) => el.onclick = () => {
+        document.querySelectorAll('.plano').forEach((x) => x.classList.remove('sel'));
+        el.classList.add('sel'); el.querySelector('input').checked = true;
+        planoSel = planos.find((p) => p.id === el.dataset.id); atualizarTotal();
+      });
+      atualizarTotal();
+    }
+    function atualizarTotal() { $('#total').textContent = planoSel ? planoSel.preco_texto : '—'; }
+
+    async function carregar() {
+      const d = await api('GET', '/api/planos');
+      planos = d.planos; $('#titulo').textContent = d.empresa || 'Caixa Boate';
+      if (!d.mp_configurado) $('#simaviso').classList.remove('escondido');
+      pintarPlanos();
+    }
+
+    $('#comprar').onclick = async () => {
+      $('#erro').textContent = ''; $('#comprar').disabled = true;
+      try {
+        const r = await api('POST', '/api/comprar', {
+          plano: planoSel.id, codigo_maquina: $('#maq').value, cupom: $('#cupom').value.trim(), email: $('#email').value.trim(),
+        });
+        vendaId = r.venda_id;
+        $('#etapa-compra').classList.add('escondido');
+        $('#etapa-pagar').classList.remove('escondido');
+        $('#valorpagar').textContent = 'Valor: ' + r.valor_texto + (r.desconto > 0 ? ' (desconto de ' + r.desconto_texto + ')' : '');
+        if (r.qr_code_base64) { $('#qrimg').src = 'data:image/png;base64,' + r.qr_code_base64; $('#qrimg').classList.remove('escondido'); }
+        if (r.qr_code && r.qr_code !== 'SIMULACAO-SEM-MERCADO-PAGO') { $('#copia').textContent = r.qr_code; $('#copia').classList.remove('escondido'); }
+        timer = setInterval(checar, 3000); checar();
+      } catch (e) { $('#erro').textContent = e.message; $('#comprar').disabled = false; }
+    };
+
+    async function checar() {
+      try {
+        const r = await api('GET', '/api/status?venda=' + encodeURIComponent(vendaId));
+        if (r.status === 'aprovado') {
+          clearInterval(timer);
+          $('#etapa-pagar').classList.add('escondido');
+          $('#etapa-pronto').classList.remove('escondido');
+          $('#codigo').textContent = r.ativacao;
+          $('#validadetxt').textContent = r.validade ? ('Plano mensal — vale até ' + r.validade + '. Perto de vencer, o programa avisa para renovar.') : 'Plano vitalício — não vence.';
+        } else if (r.status === 'recusado') {
+          clearInterval(timer);
+          $('#aguardando').innerHTML = '<span style="color:var(--erro)">Pagamento não aprovado. Tente novamente.</span>';
+        }
+      } catch (e) { /* segue tentando */ }
+    }
+
+    $('#copiar').onclick = async () => {
+      try { await navigator.clipboard.writeText($('#codigo').textContent); $('#copiar').textContent = 'Copiado!'; } catch {}
+    };
+
+    carregar().catch((e) => { $('#erro').textContent = 'Erro ao carregar: ' + e.message; });
+  </script>
+</body>
+</html>

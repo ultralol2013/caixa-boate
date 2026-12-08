@@ -1,0 +1,70 @@
+{
+  "name": "caixa-boate",
+  "version": "1.0.0",
+  "description": "Sistema de caixa offline para boate",
+  "main": "main.js",
+  "author": "Jhou",
+  "license": "UNLICENSED",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "test": "node test/api.test.js",
+    "dist": "electron-builder --win",
+    "publicar": "electron-builder --win --publish always"
+  },
+  "dependencies": {
+    "qrcode": "1.5.4",
+    "sql.js": "1.13.0",
+    "electron-updater": "6.3.9"
+  },
+  "devDependencies": {
+    "electron": "38.2.0",
+    "electron-builder": "26.0.12"
+  },
+  "build": {
+    "appId": "br.com.caixaboate",
+    "productName": "Caixa Boate",
+    "asar": true,
+    "directories": {
+      "output": "dist"
+    },
+    "artifactName": "Caixa Boate ${version} - instalador.${ext}",
+    "files": [
+      "main.js",
+      "preload.js",
+      "src/**",
+      "renderer/**",
+      "painel/**",
+      "assets/**",
+      "node_modules/**",
+      "package.json",
+      "!gerador/**",
+      "!**/*.pem",
+      "!test/**",
+      "!smoke/**",
+      "!dados*/**",
+      "!**/*.db"
+    ],
+    "win": {
+      "target": "nsis",
+      "icon": "assets/icone.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "shortcutName": "Caixa Boate",
+      "installerIcon": "assets/icone.ico",
+      "uninstallerIcon": "assets/icone.ico",
+      "installerHeaderIcon": "assets/icone.ico"
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "ultralol2013",
+        "repo": "caixa-boate",
+        "releaseType": "release"
+      }
+    ]
+  }
+}

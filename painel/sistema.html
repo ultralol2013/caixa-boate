@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Caixa Boate — Painel</title>
+  <link rel="stylesheet" href="/sistema/style.css" />
+</head>
+<body>
+  <div id="app"></div>
+  <div id="modal" class="modal escondido"><div class="modal-caixa" id="modal-conteudo"></div></div>
+  <div id="aviso" class="aviso escondido"></div>
+  <div id="impressao"></div>
+  <script>
+    // Ponte do painel no celular: as mesmas telas do sistema, mas falando com o caixa por HTTP
+    // (dentro do Wi-Fi da casa). O gerente/dona entra com o login dele; o servidor cuida da permissão.
+    (function () {
+      // Devolve o mesmo formato do Electron: { ok:true, data } ou { ok:false, erro }.
+      async function chamar(metodo, args) {
+        let r;
+        try {
+          r = await fetch('/sistema/api', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ metodo, args: args === undefined ? null : args }),
+          });
+        } catch {
+          return { ok: false, erro: 'Sem conexão com o caixa. Confira o Wi-Fi.' };
+        }
+        try { return await r.json(); }
+        catch { return { ok: false, erro: 'Resposta inválida do caixa.' }; }
+      }
+      const noop = () => {};
+      // No celular o sistema já está ativo (o servidor só roda com licença válida). Sem telas de licença/atualização.
+      window.caixa = {
+        api: (metodo, args) => chamar(metodo, args),
+        licenca: async () => ({ ativo: true, tipo: 'completa', tipo_nome: 'Completa', validade: null, dias_restantes: null }),
+        ativarLicenca: async () => ({ ativo: true }),
+        aoMudarLicenca: noop,
+        painelSistemaInfo: async () => ({ oculto: true }),
+        renovarIniciar: async () => ({ ok: false, erro: 'Renovação só pelo computador do caixa.' }),
+        renovarChecar: async () => ({ ok: true, status: 'pendente' }),
+        fecharAvisoRenovacao: async () => ({ ok: true }),
+        escolherLogo: async () => null,
+        backup: async () => ({ erro: 'O backup é feito no computador do caixa.' }),
+        imprimir: async () => { try { window.print(); } catch {} },
+        alertaTempo: noop,
+        versaoApp: async () => 'celular',
+        verificarAtualizacao: async () => ({ ok: false, motivo: 'celular' }),
+        baixarAtualizacao: async () => ({}),
+        instalarAtualizacao: async () => ({}),
+        aoAtualizar: noop,
+        painelInfo: async () => ({ ativo: false, enderecos: [], porta: null, sessoes: 0 }),
+        painelReiniciar: async () => ({}),
+        painelDiagnostico: async () => ({ itens: [] }),
+        painelLiberarFirewall: async () => ({ erro: 'Isto é feito no computador do caixa.' }),
+        painelAbrirNoPC: noop,
+      };
+    })();
+  </script>
+  <script src="/sistema/app.js"></script>
+</body>
+</html>
