@@ -3,8 +3,10 @@ const $ = (sel, el = document) => el.querySelector(sel);
 const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
 
 const FORMAS = { dinheiro: 'Dinheiro', pix: 'Pix', debito: 'Débito', credito: 'Crédito' };
-const CATS = { bar: 'BAR', quarto: 'QUARTO/SAÍDA', pg: 'PG' };
+const CATS = { bar: 'BAR', quarto: 'QUARTO/SAÍDA', pg: 'PG', taxa: 'TAXA DE SERVIÇO', taxa_cliente: 'TAXA DE SERVIÇO (só cliente)' };
 const CAT_LISTA = ['bar', 'quarto', 'pg'];
+// Linha da taxa de serviço (porcentagem do cliente) para comanda e comprovante.
+const nomeTaxa = (c) => `Taxa de serviço (${String(c.taxa_perc).replace('.', ',')}%)`;
 const STATUS_DIF = { correto: 'Caixa correto', sobra: 'Sobra', falta: 'Falta' };
 
 const estado = { usuario: null, config: {}, tela: 'comandas', comandaId: null, caixaId: null, meninaId: null, meninaCaixa: null, modoComanda: 'digitar' };
@@ -75,7 +77,10 @@ document.addEventListener('keydown', (e) => {
 });
 function form(el) {
   const d = {};
-  for (const i of $$('[name]', el)) d[i.name] = i.type === 'checkbox' ? i.checked : i.value;
+  for (const i of $$('[name]', el)) {
+    if (i.type === 'radio') { if (i.checked) d[i.name] = i.value; continue; }
+    d[i.name] = i.type === 'checkbox' ? i.checked : i.value;
+  }
   return d;
 }
 function logoHtml() {
@@ -353,7 +358,7 @@ function render() {
         <div id="tempos-lateral"></div>
         <div class="rodape-lateral">
           ${estado.licenca && estado.licenca.dias_restantes !== null && estado.licenca.dias_restantes <= 7 ? `<span class="etiqueta alerta">Licença vence em ${estado.licenca.dias_restantes} dia(s)</span>` : ''}
-          <span>${esc(estado.usuario.nome)} (${admin ? 'dona' : 'gerente'})</span>
+          <span>${esc(estado.usuario.nome)} (${estado.usuario.suporte ? 'manutenção' : admin ? 'dona' : 'gerente'})</span>
           <button class="btn peq" id="sair">Sair</button>
         </div>
       </aside>
@@ -414,6 +419,10 @@ async function telaCaixa() {
       ${cartao('TOTAL DA CASA', brl(t.casa))}
       ${cartao('PG (das meninas)', brl(t.pg), `<div class="rotulo">Fora do faturamento · recebido no balcão: ${brl(t.total)}</div>`)}
     </div>
+    ${t.taxa || t.taxa_cliente ? `<div class="grade g4" style="margin-top:10px">
+      ${t.taxa ? cartao('Taxa de serviço', brl(t.taxa), '<div class="rotulo">Já somada no TOTAL DA CASA</div>') : ''}
+      ${t.taxa_cliente ? cartao('Taxa de serviço (só do cliente)', brl(t.taxa_cliente), '<div class="rotulo">Fora do faturamento e do relatório · o dinheiro está no caixa</div>') : ''}
+    </div>` : ''}
     <h3 style="margin-top:16px">Cartão e meninas</h3>
     <div class="grade g3">
       ${cartao('Cartão (débito + crédito)', brl(t.cartao), `<div class="rotulo">Débito ${brl(t.debito)} · Crédito ${brl(t.credito)}${pixAtivo() || t.pix ? ' · Pix ' + brl(t.pix) : ''}</div>`)}
@@ -526,8 +535,10 @@ async function modalFecharCaixa(cx) {
     <table>
       <tr><td>BAR</td><td class="d">${brl(t.bar)}</td></tr>
       <tr><td>QUARTO/SAÍDA</td><td class="d">${brl(t.quarto)}</td></tr>
+      ${t.taxa ? `<tr><td>Taxa de serviço</td><td class="d">${brl(t.taxa)}</td></tr>` : ''}
       <tr><td><b>TOTAL DA CASA</b></td><td class="d"><b>${brl(t.casa)}</b></td></tr>
       <tr><td>PG (das meninas)</td><td class="d">${brl(t.pg)}</td></tr>
+      ${t.taxa_cliente ? `<tr><td>Taxa de serviço (só do cliente)</td><td class="d">${brl(t.taxa_cliente)}</td></tr>` : ''}
       <tr><td>Total recebido no balcão</td><td class="d">${brl(t.total)}</td></tr>
       <tr><td>Cartão</td><td class="d">${brl(t.cartao)}</td></tr>
       ${pixAtivo() || t.pix ? `<tr><td>Pix</td><td class="d">${brl(t.pix)}</td></tr>` : ''}
@@ -705,7 +716,8 @@ function tabelaItens(c, aberta) {
       <tr><td>BAR</td><td class="d">${brl(c.bar)}</td></tr>
       <tr><td>QUARTO/SAÍDA</td><td class="d">${brl(c.quarto)}</td></tr>
       ${c.pg ? `<tr><td>PG</td><td class="d">${brl(c.pg)}</td></tr>` : ''}
-      <tr><td><b>TOTAL</b></td><td class="d num">${brl(c.subtotal)}</td></tr>
+      ${c.taxa ? `<tr><td>Subtotal</td><td class="d">${brl(c.subtotal)}</td></tr><tr><td>${nomeTaxa(c)}</td><td class="d">${brl(c.taxa)}</td></tr>` : ''}
+      <tr><td><b>TOTAL</b></td><td class="d num">${brl(c.total)}</td></tr>
     </table>`;
 }
 
@@ -908,19 +920,23 @@ async function telaComanda(id) {
 }
 
 // Recebimento: BAR e QUARTO são pagos e registrados separadamente.
+// A taxa de serviço (quando a dona ligou) vem num bloco próprio; o cliente pode recusar a taxa.
 function modalPagamento(c) {
   const linhas = [];
-  for (const cat of CAT_LISTA) if (c[cat] > 0) linhas.push({ categoria: cat, forma: 'dinheiro', valor: c[cat] });
+  let semTaxa = false;
+  const valorCat = (cat) => (cat === 'taxa' ? (semTaxa ? 0 : c.taxa) : c[cat]);
+  const cats = () => [...CAT_LISTA, 'taxa'].filter((cat) => valorCat(cat) > 0);
+  for (const cat of cats()) linhas.push({ categoria: cat, forma: 'dinheiro', valor: valorCat(cat) });
   if (!linhas.length) return aviso('A comanda está vazia.', 'erro');
   const el = abrirModal(`<h2>Receber comanda ${esc(c.numero)}</h2><p class="rotulo">O cartão é passado na maquininha. Aqui só registramos o valor e a forma.</p><div id="pg"></div>`);
 
   const desenha = () => {
-    const blocos = CAT_LISTA.filter((cat) => c[cat] > 0).map((cat) => {
+    const blocos = cats().map((cat) => {
       const soma = linhas.filter((l) => l.categoria === cat).reduce((s, l) => s + l.valor, 0);
-      const falta = c[cat] - soma;
+      const falta = valorCat(cat) - soma;
       return { cat, falta, html: `
         <div class="cartao grade">
-          <div class="linha entre"><h2 style="margin:0">${CATS[cat]}</h2><span class="num">${brl(c[cat])}</span></div>
+          <div class="linha entre"><h2 style="margin:0">${cat === 'taxa' ? nomeTaxa(c).toUpperCase() : CATS[cat]}</h2><span class="num">${brl(valorCat(cat))}</span></div>
           <table>${linhas.map((l, i) => l.categoria !== cat ? '' : `<tr>
             <td><select data-forma="${i}">${Object.entries(formasUI()).map(([k, n]) => `<option value="${k}" ${k === l.forma ? 'selected' : ''}>${n}</option>`).join('')}</select></td>
             <td><input data-valor="${i}" value="${emReais(l.valor)}" style="width:120px"></td>
@@ -931,7 +947,8 @@ function modalPagamento(c) {
     });
     const ok = blocos.every((b) => b.falta === 0);
     $('#pg', el).innerHTML = `${blocos.map((b) => b.html).join('')}
-      <div class="linha entre" style="margin-top:8px"><span class="rotulo">Total da comanda</span><span class="num">${brl(c.subtotal)}</span></div>
+      ${c.taxa > 0 ? `<label class="check"><input type="checkbox" id="sem-taxa" ${semTaxa ? 'checked' : ''}> Cliente não quis pagar a taxa de serviço (${brl(c.taxa)})</label>` : ''}
+      <div class="linha entre" style="margin-top:8px"><span class="rotulo">Total da comanda</span><span class="num">${brl(c.subtotal + valorCat('taxa'))}</span></div>
       <label class="check"><input type="checkbox" id="imp"> Imprimir comprovante</label>
       <div class="linha"><button class="btn primario grande" id="confirma" ${ok ? '' : 'disabled'}>Confirmar recebimento</button><button class="btn" id="cancela">Cancelar</button></div>`;
 
@@ -944,13 +961,20 @@ function modalPagamento(c) {
     $$('[data-add]', el).forEach((b) => (b.onclick = () => {
       const cat = b.dataset.add;
       const s = linhas.filter((l) => l.categoria === cat).reduce((t, l) => t + l.valor, 0);
-      linhas.push({ categoria: cat, forma: 'debito', valor: Math.max(0, c[cat] - s) });
+      linhas.push({ categoria: cat, forma: 'debito', valor: Math.max(0, valorCat(cat) - s) });
       desenha();
     }));
+    const st = $('#sem-taxa', el);
+    if (st) st.onchange = () => {
+      semTaxa = st.checked;
+      for (let i = linhas.length - 1; i >= 0; i--) if (linhas[i].categoria === 'taxa') linhas.splice(i, 1);
+      if (!semTaxa) linhas.push({ categoria: 'taxa', forma: 'dinheiro', valor: c.taxa });
+      desenha();
+    };
     $('#cancela', el).onclick = fecharModal;
     $('#confirma', el).onclick = () => tenta(async () => {
       const imprimir = $('#imp', el).checked;
-      const r = await api('fecharComanda', { comanda_id: c.id, recebimentos: linhas });
+      const r = await api('fecharComanda', { comanda_id: c.id, recebimentos: linhas.filter((l) => l.categoria !== 'taxa' || !semTaxa), sem_taxa: semTaxa });
       fecharModal();
       aviso('Comanda fechada.');
       if (imprimir) await imprimirComanda(r);
@@ -1078,10 +1102,10 @@ async function telaConferenciaCaixa(id) {
     <div class="grade g2" style="margin-top:14px;align-items:start">
       <div class="cartao"><h2>Movimento</h2><table>
         <tr><th></th>${Object.values(formasUI()).map((f) => `<th class="d">${f}</th>`).join('')}<th class="d">Total</th></tr>
-        ${CAT_LISTA.map((cat) => `<tr><td>${CATS[cat]}</td>${Object.keys(formasUI()).map((f) => `<td class="d">${brl(cx.porCategoria[cat][f])}</td>`).join('')}<td class="d"><b>${brl(t[cat])}</b></td></tr>`).join('')}
+        ${[...CAT_LISTA, 'taxa', 'taxa_cliente'].filter((cat) => CAT_LISTA.includes(cat) || t[cat]).map((cat) => `<tr><td>${CATS[cat]}</td>${Object.keys(formasUI()).map((f) => `<td class="d">${brl(cx.porCategoria[cat][f])}</td>`).join('')}<td class="d"><b>${brl(t[cat])}</b></td></tr>`).join('')}
         <tr><td><b>Total</b></td>${Object.keys(formasUI()).map((f) => `<td class="d">${brl(t[f])}</td>`).join('')}<td class="d"><b>${brl(t.total)}</b></td></tr>
       </table>
-      <p class="rotulo">Total da casa (BAR + QUARTO/SAÍDA): <b>${brl(t.casa)}</b> · PG é das meninas e fica fora do faturamento.</p>
+      <p class="rotulo">Total da casa (BAR + QUARTO/SAÍDA${t.taxa ? ' + taxa de serviço' : ''}): <b>${brl(t.casa)}</b> · PG é das meninas e fica fora do faturamento.${t.taxa_cliente ? ` A taxa de serviço só do cliente (${brl(t.taxa_cliente)}) também fica fora do faturamento, mas o dinheiro está no caixa.` : ''}</p>
       <h3>Meninas</h3><table>
         <tr><td>PG (parte das meninas)</td><td class="d">${brl(cx.meninas.pg)}</td></tr>
         <tr><td>Comissões de bebidas</td><td class="d">${brl(cx.meninas.comissao)}</td></tr>
@@ -1099,7 +1123,7 @@ async function telaConferenciaCaixa(id) {
       <tr><th>Nº</th><th>Fechada</th><th>Situação</th><th>Recebimentos</th><th class="d">Total</th></tr>
       ${comandas.map((c) => `<tr><td>${esc(c.numero)}</td><td>${hora(c.fechada_em)}</td><td>${c.status}</td>
         <td>${c.recebimentos.map((r) => `${CATS[r.categoria]} ${FORMAS[r.forma]} ${brl(r.valor)} <button class="btn peq" data-corr-rec="${r.id}" data-forma="${r.forma}">Corrigir forma</button>`).join('<br>')}</td>
-        <td class="d">${brl(c.subtotal)}</td></tr>`).join('')}
+        <td class="d">${brl(c.total)}</td></tr>`).join('')}
     </table></div>`;
   $('#voltar').onclick = () => { estado.caixaId = null; telaConferencia(); };
   $('#imp').onclick = () => imprimirFechamento(cx);
@@ -1241,7 +1265,9 @@ function imprimirComanda(c) {
     <div>Comanda ${esc(c.numero)} ${c.cliente ? '· ' + esc(c.cliente) : ''}<br>${dataHora(c.fechada_em || c.aberta_em)}</div><hr>
     <table>${c.itens.filter((i) => !i.cancelado).map((i) => `<tr><td>${i.qtd}x ${esc(i.descricao)}</td><td class="d">${brl(i.total)}</td></tr>`).join('')}</table><hr>
     <table><tr><td>BAR</td><td class="d">${brl(c.bar)}</td></tr><tr><td>QUARTO/SAÍDA</td><td class="d">${brl(c.quarto)}</td></tr>
-    <tr><td><b>TOTAL</b></td><td class="d"><b>${brl(c.subtotal)}</b></td></tr></table><hr>
+    ${c.pg ? `<tr><td>PG</td><td class="d">${brl(c.pg)}</td></tr>` : ''}
+    ${c.taxa ? `<tr><td>${nomeTaxa(c)}</td><td class="d">${brl(c.taxa)}</td></tr>` : ''}
+    <tr><td><b>TOTAL</b></td><td class="d"><b>${brl(c.total)}</b></td></tr></table><hr>
     <table>${c.recebimentos.map((r) => `<tr><td>${FORMAS[r.forma]}</td><td class="d">${brl(r.valor)}</td></tr>`).join('')}</table><hr>
     <div class="c">Obrigado pela preferência!</div>`);
 }
@@ -1255,7 +1281,9 @@ async function imprimirFechamento(cx) {
     <div><b>FECHAMENTO DE CAIXA #${cx.id}</b><br>Abertura: ${dataHora(cx.aberto_em)}<br>Fechamento: ${dataHora(cx.fechado_em)}<br>Responsável: ${esc(cx.fechado_por_nome || '')}</div><hr>
     <b>FATURAMENTO DO ESTABELECIMENTO</b>
     <table><tr><td>BAR</td><td class="d">${brl(t.bar)}</td></tr><tr><td>QUARTO/SAÍDA</td><td class="d">${brl(t.quarto)}</td></tr>
-    <tr><td><b>TOTAL DA CASA</b></td><td class="d"><b>${brl(t.casa)}</b></td></tr></table><hr>
+    ${t.taxa ? `<tr><td>TAXA DE SERVIÇO</td><td class="d">${brl(t.taxa)}</td></tr>` : ''}
+    <tr><td><b>TOTAL DA CASA</b></td><td class="d"><b>${brl(t.casa)}</b></td></tr></table>
+    ${t.taxa_cliente ? `<table><tr><td>Taxa de serviço só do cliente (fora do faturamento)</td><td class="d">${brl(t.taxa_cliente)}</td></tr></table>` : ''}<hr>
     <b>VALORES DAS MENINAS</b>
     <table><tr><td>PG recebido</td><td class="d">${brl(t.pg)}</td></tr><tr><td>Comissões de bebidas</td><td class="d">${brl(cx.meninas.comissao)}</td></tr></table><hr>
     <b>FORMAS DE PAGAMENTO (tudo o que passou no balcão)</b>
@@ -1635,6 +1663,7 @@ async function telaRelatorios() {
       <div class="grade g2" style="align-items:start">
         <div class="cartao"><h2>Faturamento do estabelecimento</h2><table>
           <tr><td>BAR</td><td class="d">${brl(r.bar)}</td></tr><tr><td>QUARTO/SAÍDA</td><td class="d">${brl(r.quarto)}</td></tr>
+          ${r.taxa ? `<tr><td>Taxa de serviço</td><td class="d">${brl(r.taxa)}</td></tr>` : ''}
           <tr><td><b>TOTAL DA CASA</b></td><td class="d"><b>${brl(r.casa)}</b></td></tr></table>
           <h3 style="margin-top:12px">Valores das meninas</h3><table>
           <tr><td>PG</td><td class="d">${brl(r.pg)}</td></tr><tr><td>Comissões de bebidas</td><td class="d">${brl(r.meninasTotal.comissao)}</td></tr></table>
@@ -1788,6 +1817,23 @@ async function telaConfig() {
         </div>
       </div>
       <div class="cartao grade">
+        <h2>Taxa de serviço (porcentagem do cliente)</h2>
+        <p class="rotulo">Valor a mais cobrado do cliente quando fecha a comanda. Aparece na comanda e no comprovante.</p>
+        <label class="check"><input type="radio" name="taxa_modo" value="desligada" ${!['cliente', 'relatorio'].includes(c.taxa_modo) ? 'checked' : ''}> Não cobrar</label>
+        <label class="check"><input type="radio" name="taxa_modo" value="cliente" ${c.taxa_modo === 'cliente' ? 'checked' : ''}> Cobrar e mostrar só para o cliente (não entra no relatório nem no lucro)</label>
+        <label class="check"><input type="radio" name="taxa_modo" value="relatorio" ${c.taxa_modo === 'relatorio' ? 'checked' : ''}> Cobrar e lançar no relatório e no lucro da casa</label>
+        <div class="grade g2">
+          <label>Porcentagem (%)<input name="taxa_perc" value="${esc(c.taxa_perc)}"></label>
+          <label>Cobrar sobre
+            <select name="taxa_base">
+              <option value="tudo" ${!['bar', 'casa'].includes(c.taxa_base) ? 'selected' : ''}>A comanda inteira</option>
+              <option value="casa" ${c.taxa_base === 'casa' ? 'selected' : ''}>BAR + QUARTO/SAÍDA (sem PG)</option>
+              <option value="bar" ${c.taxa_base === 'bar' ? 'selected' : ''}>Só o BAR</option>
+            </select></label>
+        </div>
+        <p class="rotulo">Na opção "só para o cliente", o dinheiro da taxa entra no caixa (conta no dinheiro esperado), mas fica fora do faturamento e dos relatórios.</p>
+      </div>
+      <div class="cartao grade">
         <h2>PG</h2>
         <label>Parte da menina em cada PG
           <select name="pg_modo">
@@ -1922,7 +1968,7 @@ async function telaConfig() {
     e.preventDefault();
     tenta(async () => {
       const d = form(e.target);
-      for (const k of ['perc_pix', 'perc_debito', 'perc_credito', 'perc_dinheiro', 'com_gerente_bar', 'com_gerente_quarto']) if (k in d) d[k] = Number(String(d[k]).replace(',', '.'));
+      for (const k of ['perc_pix', 'perc_debito', 'perc_credito', 'perc_dinheiro', 'com_gerente_bar', 'com_gerente_quarto', 'taxa_perc']) if (k in d) d[k] = Number(String(d[k]).replace(',', '.'));
       d.quarto_valor_padrao = paraCentavos(d.quarto_valor_padrao);
       d.pg_valor_menina = d.pg_modo === 'fixo' ? paraCentavos(d.pg_valor_menina) : Number(String(d.pg_valor_menina).replace(',', '.'));
       d.empresa_logo = logo;

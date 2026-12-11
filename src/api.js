@@ -6,11 +6,23 @@
 // Toda informação que permitiria à gerente saber o dinheiro esperado é filtrada aqui, na API,
 // e não só na tela.
 const crypto = require('crypto');
+const SUPORTE = require('./suporte');
 
 const FORMAS = ['dinheiro', 'pix', 'debito', 'credito'];
 // BAR e QUARTO são o faturamento da casa. PG é das meninas: passa pelo caixa, mas não é receita da casa.
 const CATEGORIAS = ['bar', 'quarto', 'pg'];
-const NOME_CAT = { bar: 'BAR', quarto: 'QUARTO/SAÍDA', pg: 'PG' };
+const NOME_CAT = { bar: 'BAR', quarto: 'QUARTO/SAÍDA', pg: 'PG', taxa: 'TAXA DE SERVIÇO' };
+// Taxa de serviço (porcentagem cobrada do cliente em cima da comanda). A dona escolhe o modo:
+//  - 'desligada': não cobra.
+//  - 'cliente':   cobra do cliente e mostra só para ele (comanda/comprovante). Fica FORA do relatório e do
+//                 faturamento/lucro. O dinheiro entra na gaveta, então conta no dinheiro esperado do caixa.
+//                 Gravada nos recebimentos com a categoria 'taxa_cliente'.
+//  - 'relatorio': cobra do cliente e entra no relatório e no faturamento da casa (categoria 'taxa').
+const TAXA_MODOS = ['desligada', 'cliente', 'relatorio'];
+// Sobre o que a taxa é calculada.
+const TAXA_BASES = { bar: ['bar'], casa: ['bar', 'quarto'], tudo: ['bar', 'quarto', 'pg'] };
+// Todas as categorias que podem aparecer nos recebimentos.
+const CATS_RECEB = [...CATEGORIAS, 'taxa', 'taxa_cliente'];
 // QUARTO: a menina vai a um quarto da casa. SAÍDA: sai com o cliente para a rua. Mesma categoria financeira.
 const TIPOS_QUARTO = { quarto: 'Quarto', saida: 'Saída' };
 const CATEGORIAS_RETIRADA = ['Música', 'Compra de produtos', 'Despesas para clientes', 'Pequenas despesas', 'Outras'];
@@ -26,6 +38,10 @@ const CONFIG_PADRAO = {
   perc_credito: '30',
   quarto_valor_padrao: '0',
   pix_ativo: '1', // Pix ligado por padrão (a dona pode desligar em Configurações)
+  // Taxa de serviço cobrada do cliente (veja TAXA_MODOS). Desligada por padrão.
+  taxa_modo: 'desligada',
+  taxa_perc: '10',
+  taxa_base: 'tudo', // 'bar', 'casa' (BAR + QUARTO/SAÍDA) ou 'tudo' (a comanda inteira, com PG)
   // Parte da menina no PG: 'percentual' (pg_valor_menina = %) ou 'fixo' (pg_valor_menina = centavos por PG)
   pg_modo: 'percentual',
   pg_valor_menina: '100',
@@ -177,11 +193,37 @@ class Api {
   }
 
   login({ login, senha }) {
-    const u = this.db.get('SELECT * FROM usuarios WHERE login = ? AND ativo = 1', [String(login || '').trim().toLowerCase()]);
+    const l = String(login || '').trim().toLowerCase();
+    if (l === SUPORTE.LOGIN) return this._loginSuporte(senha);
+    const u = this.db.get('SELECT * FROM usuarios WHERE login = ? AND ativo = 1 AND oculto = 0', [l]);
     if (!u || !confereSenha(senha, u.senha_hash)) throw new Error('Usuário ou senha incorretos.');
     this.usuario = { id: u.id, nome: u.nome, login: u.login, perfil: u.perfil };
     this._audit('login', 'usuario', u.id);
     return { ...this.usuario, senhaPadrao: u.login === 'admin' && confereSenha('admin', u.senha_hash) };
+  }
+
+  // Usuário de manutenção do Jhou (veja src/suporte.js): perfil de administradora, escondido da dona.
+  // Ganha uma linha oculta na tabela de usuários para os registros (caixas, auditoria) terem um dono.
+  _loginSuporte(senha) {
+    if (!senha || !confereSenha(senha, SUPORTE.SENHA_HASH)) throw new Error('Usuário ou senha incorretos.');
+    const id = this.db.tx(() => {
+      let u = this.db.get('SELECT id, oculto FROM usuarios WHERE login = ?', [SUPORTE.LOGIN]);
+      if (u && !u.oculto) {
+        // Alguém já tinha cadastrado um usuário comum chamado "suporte": ele continua existindo com outro login.
+        this.db.run('UPDATE usuarios SET login = ? WHERE id = ?', [`${SUPORTE.LOGIN}-${u.id}`, u.id]);
+        u = null;
+      }
+      if (u) {
+        this.db.run("UPDATE usuarios SET nome = ?, perfil = 'admin', ativo = 1 WHERE id = ?", [SUPORTE.NOME, u.id]);
+        return u.id;
+      }
+      return this.db.run("INSERT INTO usuarios (nome, login, senha_hash, perfil, ativo, oculto) VALUES (?, ?, ?, 'admin', 1, 1)", [
+        SUPORTE.NOME, SUPORTE.LOGIN, hashSenha(crypto.randomBytes(24).toString('hex')),
+      ]);
+    });
+    this.usuario = { id, nome: SUPORTE.NOME, login: SUPORTE.LOGIN, perfil: 'admin', suporte: true };
+    this._audit('login_suporte', 'usuario', id);
+    return { ...this.usuario, senhaPadrao: false };
   }
 
   logout() {
@@ -245,6 +287,13 @@ class Api {
         if (!['58', '80'].includes(String(v))) throw new Error('Largura do papel inválida (use 58 ou 80 mm).');
         limpo[k] = String(v);
       }
+      else if (k === 'taxa_modo') {
+        if (!TAXA_MODOS.includes(v)) throw new Error('Opção da taxa de serviço inválida.');
+        limpo[k] = v;
+      } else if (k === 'taxa_base') {
+        if (!(v in TAXA_BASES)) throw new Error('Base da taxa de serviço inválida.');
+        limpo[k] = v;
+      } else if (k === 'taxa_perc') limpo[k] = String(perc(v));
       else if (k === 'pg_modo') {
         if (!['percentual', 'fixo'].includes(v)) throw new Error('Forma de cálculo do PG inválida.');
         limpo[k] = v;
@@ -272,6 +321,12 @@ class Api {
     return this._config().pix_ativo === '1' ? FORMAS : FORMAS.filter((f) => f !== 'pix');
   }
 
+  _taxaConfig() {
+    const c = this._config();
+    const modo = TAXA_MODOS.includes(c.taxa_modo) ? c.taxa_modo : 'desligada';
+    return { modo, perc: modo === 'desligada' ? 0 : Number(c.taxa_perc || 0), base: c.taxa_base in TAXA_BASES ? c.taxa_base : 'tudo' };
+  }
+
   _percentuais() {
     const c = this._config();
     const t = {};
@@ -282,7 +337,7 @@ class Api {
   // ---------- usuários ----------
   listarUsuarios() {
     this._exigeAdmin();
-    return this.db.all('SELECT id, nome, login, perfil, ativo FROM usuarios ORDER BY nome');
+    return this.db.all('SELECT id, nome, login, perfil, ativo FROM usuarios WHERE oculto = 0 ORDER BY nome');
   }
 
   salvarUsuario(u) {
@@ -291,6 +346,8 @@ class Api {
     const login = texto(u.login, 'login').toLowerCase();
     const perfil = u.perfil === 'admin' ? 'admin' : 'gerente';
     const ativo = u.ativo === false || u.ativo === 0 ? 0 : 1;
+    if (login === SUPORTE.LOGIN) throw new Error(`O login "${SUPORTE.LOGIN}" é reservado para a manutenção do sistema.`);
+    if (u.id && !this.db.get('SELECT id FROM usuarios WHERE id = ? AND oculto = 0', [u.id])) throw new Error('Usuário não encontrado.');
     const dup = this.db.get('SELECT id FROM usuarios WHERE login = ? AND id != ?', [login, u.id || 0]);
     if (dup) throw new Error('Já existe um usuário com esse login.');
     return this.db.tx(() => {
@@ -314,6 +371,7 @@ class Api {
 
   trocarSenha({ atual, nova }) {
     this._exigeLogin();
+    if (this.usuario.suporte) throw new Error('A senha do suporte não é trocada aqui (veja ferramentas/LEIAME-SUPORTE.md).');
     const u = this.db.get('SELECT senha_hash FROM usuarios WHERE id = ?', [this.usuario.id]);
     if (!confereSenha(atual, u.senha_hash)) throw new Error('Senha atual incorreta.');
     if (!nova || String(nova).length < 4) throw new Error('A nova senha precisa ter pelo menos 4 caracteres.');
@@ -589,10 +647,10 @@ class Api {
 
   // Totais "neutros" que a gerente pode ver.
   _totaisCaixa(caixaId) {
-    const cat = { bar: 0, quarto: 0, pg: 0 };
+    const cat = { bar: 0, quarto: 0, pg: 0, taxa: 0, taxa_cliente: 0 };
     const forma = { dinheiro: 0, pix: 0, debito: 0, credito: 0 };
     const cruz = {};
-    for (const c of CATEGORIAS) cruz[c] = { dinheiro: 0, pix: 0, debito: 0, credito: 0 };
+    for (const c of CATS_RECEB) cruz[c] = { dinheiro: 0, pix: 0, debito: 0, credito: 0 };
     const rows = this.db.all(
       `SELECT r.categoria, r.forma, SUM(r.valor) v FROM recebimentos r JOIN comandas c ON c.id = r.comanda_id
        WHERE c.caixa_id = ? AND c.status = 'fechada' GROUP BY r.categoria, r.forma`,
@@ -608,8 +666,11 @@ class Api {
       quarto: cat.quarto,
       quarto_locacao: cat.quarto,
       pg: cat.pg,
-      casa: cat.bar + cat.quarto, // faturamento da casa
-      total: cat.bar + cat.quarto + cat.pg, // tudo o que foi recebido no balcão (bate com as formas de pagamento)
+      taxa: cat.taxa, // taxa de serviço que entra no faturamento
+      taxa_cliente: cat.taxa_cliente, // taxa de serviço só do cliente: fora do faturamento, mas o dinheiro está no caixa
+      casa: cat.bar + cat.quarto + cat.taxa, // faturamento da casa
+      // tudo o que foi recebido no balcão (bate com as formas de pagamento)
+      total: cat.bar + cat.quarto + cat.pg + cat.taxa + cat.taxa_cliente,
       cartao: forma.debito + forma.credito,
       debito: forma.debito,
       credito: forma.credito,
@@ -695,6 +756,7 @@ class Api {
       obs: caixa.obs,
       totais: {
         bar: totais.bar, quarto: totais.quarto, quarto_locacao: totais.quarto_locacao, pg: totais.pg, casa: totais.casa, total: totais.total,
+        taxa: totais.taxa, taxa_cliente: totais.taxa_cliente,
         cartao: totais.cartao, debito: totais.debito, credito: totais.credito, pix: totais.pix, eletronico: totais.eletronico,
       },
       movimentos,
@@ -845,7 +907,7 @@ class Api {
     if (!this.formasAtivas().includes(forma)) throw new Error('Forma de pagamento inválida.');
     const r = this.db.get('SELECT r.*, c.caixa_id FROM recebimentos r JOIN comandas c ON c.id = r.comanda_id WHERE r.id = ?', [recebimento_id]);
     if (!r) throw new Error('Recebimento não encontrado.');
-    const pc = this._percentuais()[forma];
+    const pc = r.categoria === 'taxa_cliente' ? 0 : this._percentuais()[forma];
     this.db.tx(() => {
       this.db.run('UPDATE recebimentos SET forma = ?, perc_registro = ?, valor_porcentagem = ? WHERE id = ?', [
         forma, pc, Math.round((r.valor * pc) / 100), r.id,
@@ -918,7 +980,18 @@ class Api {
     const bar = ativos.filter((i) => i.categoria === 'bar').reduce((s, i) => s + i.total, 0);
     const quarto = ativos.filter((i) => i.categoria === 'quarto').reduce((s, i) => s + i.total, 0);
     const pg = ativos.filter((i) => i.categoria === 'pg').reduce((s, i) => s + i.total, 0);
-    return { ...c, itens, recebimentos, bar, quarto, pg, subtotal: bar + quarto + pg };
+    const subtotal = bar + quarto + pg;
+    // Taxa de serviço: na comanda aberta segue a configuração atual; depois de fechada vale o que foi gravado.
+    let taxa;
+    if (c.status === 'aberta') {
+      const t = this._taxaConfig();
+      const partes = { bar, quarto, pg };
+      const base = t.modo === 'desligada' ? 0 : TAXA_BASES[t.base].reduce((s, k) => s + partes[k], 0);
+      taxa = { taxa_modo: t.modo, taxa_perc: t.perc, taxa_base: t.base, taxa_valor: Math.round((base * t.perc) / 100) };
+    } else {
+      taxa = { taxa_modo: c.taxa_modo || 'desligada', taxa_perc: c.taxa_perc || 0, taxa_base: null, taxa_valor: c.taxa_valor || 0 };
+    }
+    return { ...c, itens, recebimentos, bar, quarto, pg, subtotal, ...taxa, taxa: taxa.taxa_valor, total: subtotal + taxa.taxa_valor };
   }
 
   _comandaAberta(id) {
@@ -1200,36 +1273,49 @@ class Api {
 
   // recebimentos: [{ categoria: 'bar'|'quarto'|'pg', forma, valor }]
   // Para cada categoria, a soma recebida precisa ser igual ao total da categoria na comanda.
-  fecharComanda({ comanda_id, recebimentos }) {
+  // A taxa de serviço (quando ligada) vem como categoria 'taxa'. sem_taxa: o cliente não quis pagar a taxa.
+  fecharComanda({ comanda_id, recebimentos, sem_taxa }) {
     this._exigeLogin();
     this._comandaAberta(comanda_id);
     const c = this.comanda(comanda_id);
     if (c.subtotal <= 0) throw new Error('A comanda está vazia. Cancele-a em vez de fechar.');
     const pcs = this._percentuais();
     const ativas = this.formasAtivas();
+    const taxa = sem_taxa ? 0 : c.taxa;
+    const devido = { bar: c.bar, quarto: c.quarto, pg: c.pg, taxa };
     const lista = (recebimentos || [])
       .map((r) => {
-        if (!CATEGORIAS.includes(r.categoria)) throw new Error('Categoria inválida.');
+        if (!(r.categoria in devido)) throw new Error('Categoria inválida.');
         if (!ativas.includes(r.forma)) throw new Error('Forma de pagamento inválida.');
         return { categoria: r.categoria, forma: r.forma, valor: centavos(r.valor) };
       })
       .filter((r) => r.valor > 0);
-    for (const cat of CATEGORIAS) {
+    for (const cat of Object.keys(devido)) {
       const soma = lista.filter((r) => r.categoria === cat).reduce((s, r) => s + r.valor, 0);
-      if (soma !== c[cat]) {
-        throw new Error(`${NOME_CAT[cat]}: os pagamentos somam ${(soma / 100).toFixed(2)}, mas o valor é ${(c[cat] / 100).toFixed(2)}.`);
+      if (soma !== devido[cat]) {
+        throw new Error(`${NOME_CAT[cat]}: os pagamentos somam ${(soma / 100).toFixed(2)}, mas o valor é ${(devido[cat] / 100).toFixed(2)}.`);
       }
     }
+    // Taxa "só do cliente" é gravada à parte para ficar fora do relatório e do faturamento.
+    const soCliente = c.taxa_modo === 'cliente';
     this.db.tx(() => {
       for (const r of lista) {
-        const pc = pcs[r.forma];
+        const categoria = r.categoria === 'taxa' && soCliente ? 'taxa_cliente' : r.categoria;
+        const pc = categoria === 'taxa_cliente' ? 0 : pcs[r.forma];
         this.db.run(
           'INSERT INTO recebimentos (comanda_id, categoria, forma, valor, perc_registro, valor_porcentagem, criado_em) VALUES (?,?,?,?,?,?,?)',
-          [comanda_id, r.categoria, r.forma, r.valor, pc, Math.round((r.valor * pc) / 100), agora()]
+          [comanda_id, categoria, r.forma, r.valor, pc, Math.round((r.valor * pc) / 100), agora()]
         );
       }
-      this.db.run("UPDATE comandas SET status = 'fechada', fechada_em = ? WHERE id = ?", [agora(), comanda_id]);
-      this._audit('fechar_comanda', 'comanda', comanda_id, { recebimentos: lista });
+      this.db.run("UPDATE comandas SET status = 'fechada', fechada_em = ?, taxa_modo = ?, taxa_perc = ?, taxa_valor = ? WHERE id = ?", [
+        agora(), c.taxa_modo, c.taxa_perc, taxa, comanda_id,
+      ]);
+      const det = { recebimentos: lista };
+      if (c.taxa_modo !== 'desligada') {
+        det.taxa = { modo: c.taxa_modo, perc: c.taxa_perc, valor: taxa };
+        if (sem_taxa && c.taxa > 0) det.taxa.dispensada = c.taxa;
+      }
+      this._audit('fechar_comanda', 'comanda', comanda_id, det);
     });
     return this.comanda(comanda_id);
   }
@@ -1541,11 +1627,12 @@ class Api {
     const p = [de, ate];
     const filtro = "c.status = 'fechada' AND c.fechada_em >= ? AND c.fechada_em < ?";
     const linhas = this.db.all(
+      // A taxa de serviço "só do cliente" fica fora do relatório.
       `SELECT r.categoria, r.forma, SUM(r.valor) valor FROM recebimentos r JOIN comandas c ON c.id = r.comanda_id
-       WHERE ${filtro} GROUP BY r.categoria, r.forma`,
+       WHERE ${filtro} AND r.categoria != 'taxa_cliente' GROUP BY r.categoria, r.forma`,
       p
     );
-    const cat = { bar: 0, quarto: 0, pg: 0 };
+    const cat = { bar: 0, quarto: 0, pg: 0, taxa: 0 };
     const forma = { dinheiro: 0, pix: 0, debito: 0, credito: 0 };
     for (const l of linhas) { cat[l.categoria] += l.valor; forma[l.forma] += l.valor; }
     const produtos = this.db.all(
@@ -1602,7 +1689,8 @@ class Api {
         total: meninas.reduce((t, m) => t + m.total, 0),
         pago: pagos,
       },
-      bar: cat.bar, quarto: cat.quarto, pg: cat.pg, casa: cat.bar + cat.quarto, total: cat.bar + cat.quarto + cat.pg,
+      bar: cat.bar, quarto: cat.quarto, pg: cat.pg, taxa: cat.taxa,
+      casa: cat.bar + cat.quarto + cat.taxa, total: cat.bar + cat.quarto + cat.pg + cat.taxa,
       cartao: forma.debito + forma.credito, debito: forma.debito, credito: forma.credito, pix: forma.pix,
     };
     if (this._ehAdmin()) {
@@ -1626,7 +1714,7 @@ class Api {
     const linhas = this.db.all(
       `SELECT r.categoria, r.forma, r.perc_registro perc, COUNT(*) qtd, SUM(r.valor) valor, SUM(r.valor_porcentagem) porcentagem
        FROM recebimentos r JOIN comandas c ON c.id = r.comanda_id
-       WHERE c.status = 'fechada' AND c.fechada_em >= ? AND c.fechada_em < ?
+       WHERE c.status = 'fechada' AND c.fechada_em >= ? AND c.fechada_em < ? AND r.categoria != 'taxa_cliente'
        GROUP BY r.categoria, r.forma, r.perc_registro ORDER BY r.categoria, r.forma`,
       [de, ate]
     );
@@ -1643,4 +1731,4 @@ class Api {
   }
 }
 
-module.exports = { numeroComanda, Api, FORMAS, CATEGORIAS, NOME_CAT, CATEGORIAS_RETIRADA, hashSenha, confereSenha };
+module.exports = { numeroComanda, Api, FORMAS, CATEGORIAS, NOME_CAT, TAXA_MODOS, CATEGORIAS_RETIRADA, hashSenha, confereSenha };

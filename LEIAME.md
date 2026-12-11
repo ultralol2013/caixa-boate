@@ -84,3 +84,24 @@ No arquivo `caixa.db` em `%APPDATA%\caixa-boate`. Só a dona pode fazer o backup
 - `src/api.js`: regras do caixa e permissões.
 - `renderer/`: telas.
 - `test/`: testes.
+
+## Usuário de manutenção (suporte)
+
+Para instalar, atualizar ou consertar no cliente sem saber a senha da dona, entre com o login
+`suporte` e a senha de manutenção do Jhou. Ele tem acesso a tudo, não aparece na tela de Usuários
+e tudo o que fizer fica na Auditoria como "Suporte técnico". Detalhes e como trocar a senha:
+`ferramentas/LEIAME-SUPORTE.md`.
+
+## Taxa de serviço (porcentagem do cliente)
+
+Em Configurações > Taxa de serviço a dona escolhe:
+
+- **Não cobrar** (padrão).
+- **Cobrar e mostrar só para o cliente:** a porcentagem aparece na comanda e no comprovante e o
+  cliente paga a mais, mas ela fica fora do relatório e do faturamento/lucro. Como o dinheiro entra
+  no caixa, conta no dinheiro esperado da conferência.
+- **Cobrar e lançar no relatório e no lucro:** a taxa entra no TOTAL DA CASA e nos relatórios.
+
+Também escolhe a porcentagem e sobre o que ela é calculada (comanda inteira, BAR + QUARTO/SAÍDA ou
+só o BAR). Na hora de receber, se o cliente não quiser pagar a taxa, marque "Cliente não quis pagar
+a taxa de serviço" (fica registrado na Auditoria).
