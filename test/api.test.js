@@ -1,7 +1,7 @@
 // Testes das regras de negócio (rodam sem abrir a janela): npm test
 const assert = require('assert');
 const { Database } = require('../src/db');
-const { Api } = require('../src/api');
+const { Api, hashSenha } = require('../src/api');
 
 let falhas = 0;
 async function teste(nome, fn) {
@@ -808,6 +808,132 @@ function comoDona(api) {
     assert.strictEqual(c.impressora_silenciosa, '0');
     semCamposDaDona(c);
     assert.throws(() => api.salvarConfiguracao({ impressora_nome: 'X' }), /dona/);
+  });
+
+  await teste('usuário de manutenção (suporte): entra como administradora e fica escondido da dona', async () => {
+    const SUPORTE = require('../src/suporte');
+    const original = SUPORTE.SENHA_HASH;
+    SUPORTE.SENHA_HASH = hashSenha('senha-de-teste-123'); // a senha de verdade não fica no código
+    try {
+      const { api } = await novoSistema();
+      // um usuário comum chamado "suporte" que já existia não atrapalha (ganha outro login)
+      const antigo = api.db.run("INSERT INTO usuarios (nome, login, senha_hash, perfil) VALUES ('Antigo', 'suporte', ?, 'gerente')", [hashSenha('x')]);
+      api.salvarUsuario({ id: 1, nome: 'Dona', login: 'admin', senha: 'segredo-da-dona', perfil: 'admin' });
+      api.logout();
+      assert.throws(() => api.login({ login: 'suporte', senha: 'errada' }), /incorretos/);
+      assert.throws(() => api.login({ login: 'suporte', senha: '' }), /incorretos/);
+      const u = api.login({ login: ' Suporte ', senha: 'senha-de-teste-123' });
+      assert.strictEqual(u.perfil, 'admin');
+      assert.strictEqual(u.suporte, true);
+      assert.strictEqual(api.db.get('SELECT login FROM usuarios WHERE id = ?', [antigo]).login, `suporte-${antigo}`);
+      // acesso a tudo: configurações, usuários, auditoria, caixa
+      api.salvarConfiguracao({ empresa_nome: 'Casa' });
+      api.abrirCaixa({ valor_inicial: 0 });
+      assert.strictEqual(api.caixaAtual().usuario_nome, 'Suporte técnico');
+      // não aparece na lista de usuários e não pode ser editado nem copiado pela dona
+      const lista = api.listarUsuarios();
+      assert.ok(!lista.some((x) => x.login === 'suporte'));
+      assert.throws(() => api.salvarUsuario({ nome: 'X', login: 'suporte', senha: '1234' }), /reservado/);
+      assert.throws(() => api.salvarUsuario({ id: u.id, nome: 'X', login: 'x', perfil: 'gerente' }), /não encontrado/);
+      assert.throws(() => api.trocarSenha({ atual: 'senha-de-teste-123', nova: 'outra' }), /suporte/);
+      // destrava a dona: coloca uma senha nova para ela
+      api.salvarUsuario({ id: 1, nome: 'Dona', login: 'admin', senha: 'nova-da-dona', perfil: 'admin' });
+      assert.ok(api.auditoria().some((a) => a.acao === 'login_suporte' && a.usuario_nome === 'Suporte técnico'));
+      api.logout();
+      assert.throws(() => api.login({ login: 'admin', senha: 'segredo-da-dona' }), /incorretos/);
+      api.login({ login: 'admin', senha: 'nova-da-dona' });
+      assert.ok(!api.listarUsuarios().some((x) => x.login === 'suporte'));
+      api.logout();
+      assert.strictEqual(api.login({ login: 'suporte', senha: 'senha-de-teste-123' }).id, u.id); // mesma conta oculta
+    } finally {
+      SUPORTE.SENHA_HASH = original;
+    }
+  });
+
+  // Comanda com 4 cervejas (60,00 BAR) e um quarto (150,00).
+  function comandaComTaxa(api, cerveja, ana, numero) {
+    const c = api.abrirComanda({ numero });
+    api.adicionarProduto({ comanda_id: c.id, produto_id: cerveja, qtd: 4 });
+    return api.adicionarQuarto({ comanda_id: c.id, valor: 15000, menina_id: ana });
+  }
+
+  await teste('taxa de serviço desligada (padrão): nada muda na comanda', async () => {
+    const { api, cerveja, ana } = await novoSistema();
+    assert.strictEqual(api.configuracao().taxa_modo, 'desligada');
+    api.abrirCaixa({ valor_inicial: 0 });
+    const c = comandaComTaxa(api, cerveja, ana, '1');
+    assert.strictEqual(c.taxa, 0);
+    assert.strictEqual(c.total, c.subtotal);
+    assert.throws(() => api.fecharComanda({ comanda_id: c.id, recebimentos: [
+      { categoria: 'bar', forma: 'dinheiro', valor: 6000 }, { categoria: 'quarto', forma: 'dinheiro', valor: 15000 },
+      { categoria: 'taxa', forma: 'dinheiro', valor: 100 }] }), /TAXA DE SERVIÇO/);
+    api.fecharComanda({ comanda_id: c.id, recebimentos: [{ categoria: 'bar', forma: 'dinheiro', valor: 6000 }, { categoria: 'quarto', forma: 'dinheiro', valor: 15000 }] });
+    assert.strictEqual(api.comanda(c.id).taxa, 0);
+  });
+
+  await teste('taxa de serviço só do cliente: cobra na comanda, fica fora do relatório e do lucro', async () => {
+    const { api, cerveja, ana } = await novoSistema();
+    assert.throws(() => api.salvarConfiguracao({ taxa_modo: 'xyz' }), /taxa/);
+    assert.throws(() => api.salvarConfiguracao({ taxa_perc: 150 }), /Porcentagem/);
+    api.salvarConfiguracao({ taxa_modo: 'cliente', taxa_perc: 10, taxa_base: 'tudo' });
+    comoGerente(api);
+    assert.throws(() => api.salvarConfiguracao({ taxa_modo: 'desligada' }), /dona/);
+    api.abrirCaixa({ valor_inicial: 10000 });
+    let c = comandaComTaxa(api, cerveja, ana, '1');
+    assert.strictEqual(c.taxa, 2100); // 10% de 210,00
+    assert.strictEqual(c.total, 23100);
+    semCamposDaDona(c);
+    const base = [{ categoria: 'bar', forma: 'dinheiro', valor: 6000 }, { categoria: 'quarto', forma: 'credito', valor: 15000 }];
+    assert.throws(() => api.fecharComanda({ comanda_id: c.id, recebimentos: base }), /TAXA DE SERVIÇO/);
+    c = api.fecharComanda({ comanda_id: c.id, recebimentos: [...base, { categoria: 'taxa', forma: 'dinheiro', valor: 2100 }] });
+    assert.strictEqual(c.taxa, 2100);
+    assert.strictEqual(c.recebimentos.find((r) => r.valor === 2100).categoria, 'taxa_cliente');
+    // fora do faturamento, mas o dinheiro está no caixa
+    const cx = api.caixaAtual();
+    assert.strictEqual(cx.totais.casa, 21000);
+    assert.strictEqual(cx.totais.taxa_cliente, 2100);
+    semCamposDaDona(cx);
+    comoDona(api);
+    assert.strictEqual(api.caixaAtual().dona.esperado, 10000 + 6000 + 2100);
+    const rel = api.relatorio({ de: '2000-01-01', ate: '2999-01-01' });
+    assert.strictEqual(rel.casa, 21000);
+    assert.strictEqual(rel.total, 21000);
+    assert.strictEqual(rel.taxa, 0);
+    assert.strictEqual(rel.dinheiro, 6000);
+    const perc = api.relatorioPorcentagens({ de: '2000-01-01', ate: '2999-01-01' });
+    assert.ok(!perc.linhas.some((l) => l.categoria.startsWith('taxa')));
+    // mudar a configuração depois não mexe na comanda já fechada
+    api.salvarConfiguracao({ taxa_modo: 'desligada' });
+    assert.strictEqual(api.comanda(c.id).taxa, 2100);
+    assert.strictEqual(api.comanda(c.id).taxa_modo, 'cliente');
+  });
+
+  await teste('taxa de serviço no relatório: entra no faturamento da casa; cliente pode recusar', async () => {
+    const { api, cerveja, ana } = await novoSistema();
+    api.salvarConfiguracao({ taxa_modo: 'relatorio', taxa_perc: '10', taxa_base: 'bar' });
+    api.abrirCaixa({ valor_inicial: 0 });
+    let c = comandaComTaxa(api, cerveja, ana, '1');
+    assert.strictEqual(c.taxa, 600); // só sobre o BAR
+    c = api.fecharComanda({ comanda_id: c.id, recebimentos: [
+      { categoria: 'bar', forma: 'dinheiro', valor: 6000 }, { categoria: 'quarto', forma: 'dinheiro', valor: 15000 },
+      { categoria: 'taxa', forma: 'debito', valor: 600 }] });
+    assert.strictEqual(c.recebimentos.find((r) => r.valor === 600).categoria, 'taxa');
+    // o cliente não quis pagar a taxa: fecha sem ela, e fica registrado na auditoria
+    const c2 = comandaComTaxa(api, cerveja, ana, '2');
+    const f2 = api.fecharComanda({ comanda_id: c2.id, sem_taxa: true, recebimentos: [
+      { categoria: 'bar', forma: 'dinheiro', valor: 6000 }, { categoria: 'quarto', forma: 'dinheiro', valor: 15000 }] });
+    assert.strictEqual(f2.taxa, 0);
+    assert.ok(api.auditoria().some((a) => a.acao === 'fechar_comanda' && /dispensada/.test(a.detalhes)));
+    const cx = api.caixaAtual();
+    assert.strictEqual(cx.totais.taxa, 600);
+    assert.strictEqual(cx.totais.casa, 42000 + 600);
+    assert.strictEqual(cx.totais.debito, 600);
+    const rel = api.relatorio({ de: '2000-01-01', ate: '2999-01-01' });
+    assert.strictEqual(rel.taxa, 600);
+    assert.strictEqual(rel.casa, 42600);
+    assert.strictEqual(rel.cartao + rel.pix + rel.dinheiro, rel.total);
+    // a comissão do gerente continua só sobre BAR e QUARTO
+    assert.strictEqual(rel.gerente.quarto, 30000);
   });
 
   if (falhas) {

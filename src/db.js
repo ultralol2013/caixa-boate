@@ -65,6 +65,10 @@ const COLUNAS = {
     tempo_min: 'INTEGER', fim_previsto: 'TEXT', encerrado_em: 'TEXT', aviso_confirmado: 'TEXT' },
   meninas: { cpf: 'TEXT', codigo: 'TEXT', senha_hash: 'TEXT', excluida: 'INTEGER NOT NULL DEFAULT 0', excluida_em: 'TEXT' },
   produtos: { comissao: 'INTEGER NOT NULL DEFAULT 0' },
+  // oculto = 1: usuário de manutenção (suporte), que não aparece na tela de Usuários.
+  usuarios: { oculto: 'INTEGER NOT NULL DEFAULT 0' },
+  // Taxa de serviço (porcentagem cobrada do cliente), guardada no fechamento da comanda.
+  comandas: { taxa_modo: 'TEXT', taxa_perc: 'REAL', taxa_valor: 'INTEGER NOT NULL DEFAULT 0' },
 };
 
 class Database {
