@@ -1,6 +1,6 @@
 {
   "name": "caixa-boate",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "Sistema de caixa offline para boate",
   "main": "main.js",
   "author": "Jhou",
