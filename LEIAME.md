@@ -114,3 +114,7 @@ a taxa de serviço" (fica registrado na Auditoria).
   - *Zerar saldo* e *Lançar crédito* (só a dona): pedem motivo e podem ser desfeitos no histórico.
 - **Histórico** (tela Meninas > Histórico): por período e dia a dia, mostra PG (valor cobrado e a parte dela), comissões de bebida, quartos/saídas, pagamentos feitos a ela, dívidas, acertos e o saldo no fim de cada dia, além do que está em comanda ainda aberta (cliente ainda não pagou). Dá para imprimir o resumo.
 - O painel do celular da menina também mostra as dívidas e acertos, e "Você está devendo" quando o saldo fica negativo.
+
+## Acesso de casa (1.5.0)
+
+A dona acessa o sistema da boate de casa pelo navegador, via Tailscale, sem instalar outra cópia. Passo a passo em [ACESSO-DE-CASA.md](ACESSO-DE-CASA.md). O firewall agora libera a porta para a rede local e para a faixa do Tailscale; quem já usava precisa clicar uma vez em "Liberar no firewall".

@@ -1377,9 +1377,9 @@ async function imprimirFechamento(cx) {
 
 // ---------- meninas ----------
 // ---------- painel das meninas: endereço, QR e diagnóstico ----------
-const TIPO_END = { principal: 'rede da casa', rede: 'rede local', outro: 'outra rede', virtual: 'virtual/VPN (não use)', sem_rede: 'sem conexão' };
+const TIPO_END = { principal: 'rede da casa', rede: 'rede local', outro: 'outra rede', remoto: 'acesso de casa (Tailscale)', virtual: 'virtual/VPN (não use)', sem_rede: 'sem conexão' };
 function cartaoPainel(painel, semSenha) {
-  const usaveis = (painel.enderecos || []).filter((e) => e.qr);
+  const usaveis = (painel.enderecos || []).filter((e) => e.qr && e.tipo !== 'remoto');
   const e0 = usaveis[0];
   return `<div class="cartao linha" style="margin-bottom:14px;align-items:flex-start;flex-wrap:nowrap">
       ${e0 ? `<img id="painel-qr" src="${e0.qr}" alt="QR Code do painel" style="width:150px;height:150px;background:#fff;border-radius:8px;padding:6px">` : ''}
@@ -1396,7 +1396,7 @@ function cartaoPainel(painel, semSenha) {
     </div>`;
 }
 function ligarCartaoPainel(painel) {
-  const usaveis = (painel.enderecos || []).filter((e) => e.qr);
+  const usaveis = (painel.enderecos || []).filter((e) => e.qr && e.tipo !== 'remoto');
   $$('[data-end]').forEach((b) => (b.onclick = () => {
     const e = usaveis[Number(b.dataset.end)];
     $('#painel-qr').src = e.qr;
@@ -1408,7 +1408,8 @@ function ligarCartaoPainel(painel) {
 // ---------- painel COMPLETO no celular (dona e gerente): QR + endereço /sistema ----------
 function cartaoPainelSistema(painel) {
   if (!painel || painel.oculto) return '';  // não aparece dentro do próprio painel do celular
-  const usaveis = (painel.enderecos || []).filter((e) => e.qr);
+  const usaveis = (painel.enderecos || []).filter((e) => e.qr && e.tipo !== 'remoto');
+  const remotos = (painel.enderecos || []).filter((e) => e.tipo === 'remoto');
   const e0 = usaveis[0];
   return `<div class="cartao linha" style="margin-bottom:14px;align-items:flex-start;flex-wrap:nowrap;gap:16px">
       ${e0 ? `<img id="sis-qr" src="${e0.qr}" alt="QR Code do painel no celular" style="width:160px;height:160px;background:#fff;border-radius:8px;padding:6px">` : ''}
@@ -1421,12 +1422,45 @@ function cartaoPainelSistema(painel) {
              ${usaveis.length > 1 ? `<div class="rotulo">Se não abrir, toque em outro endereço para trocar o QR Code:
                ${usaveis.map((e, i) => `<button class="btn peq" data-sisend="${i}">${esc(e.ip)} · ${esc(e.nome)}</button>`).join(' ')}</div>` : ''}`
           : `<div class="rotulo">${painel.erro ? esc(painel.erro) : painel.ativo === false ? 'O painel está desligado. Ligue em Configurações (“Painel no celular”).' : 'Este computador não está conectado a nenhuma rede.'}</div>`}
+        <div class="cartao" style="margin-top:6px;padding:10px 12px">
+          <div class="linha entre"><b>🏠 Acessar de casa (fora da boate)</b><button class="btn peq" id="sis-casa">Como configurar</button></div>
+          ${painel.ativo && remotos.length
+            ? `<div style="margin-top:4px">Com o Tailscale ligado no computador ou celular de casa, abra no navegador:</div>
+               ${remotos.map((e) => `<div class="num" style="font-size:18px;user-select:all">${esc(e.url)}</div>`).join('')}`
+            : '<div class="rotulo" style="margin-top:4px">Ainda não configurado. Precisa instalar o Tailscale (gratuito) neste computador e no aparelho de casa.</div>'}
+        </div>
       </div>
     </div>`;
 }
+
+// Passo a passo do acesso de casa pelo Tailscale (rede privada criptografada; não abre porta no roteador).
+function modalAcessoDeCasa(painel) {
+  const remotos = ((painel && painel.enderecos) || []).filter((e) => e.tipo === 'remoto');
+  const el = abrirModal(`<h2>Acessar o sistema de casa</h2>
+    <p>Você usa <b>o mesmo sistema da boate</b>, ao vivo, pelo navegador de casa. Não precisa instalar o Caixa Boate em casa (seria outra cópia, com dados separados).</p>
+    <p class="rotulo">Funciona pelo <b>Tailscale</b>, um aplicativo gratuito que cria uma ligação privada e criptografada entre os seus aparelhos. Ninguém de fora consegue entrar, e não precisa mexer no roteador.</p>
+    <h3>Uma vez só, aqui no computador da boate</h3>
+    <ol style="margin:4px 0 0 18px;padding:0">
+      <li>Baixe e instale o Tailscale: <b>tailscale.com/download</b>.</li>
+      <li>Abra o Tailscale e entre com uma conta (Google ou Microsoft) <b>da dona</b>. Use sempre essa mesma conta.</li>
+      <li>Aqui no sistema, em Meninas, clique em <b>Não abre no celular?</b> e depois em <b>Liberar no firewall</b> (o Windows pede permissão: clique em Sim).</li>
+      <li>Deixe este computador <b>ligado</b> e com o Caixa Boate aberto. Desligue a suspensão automática do Windows.</li>
+    </ol>
+    <h3 style="margin-top:10px">No computador ou celular de casa</h3>
+    <ol style="margin:4px 0 0 18px;padding:0">
+      <li>Instale o Tailscale (no celular, pela loja de aplicativos) e entre com <b>a mesma conta</b>.</li>
+      <li>Abra o navegador e digite ${remotos.length ? remotos.map((e) => `<b style="user-select:all">${esc(e.url)}</b>`).join(' ou ') : 'o endereço que vai aparecer nesta tela (começa com <b>http://100.</b>) depois do passo 2 lá de cima'}.</li>
+      <li>Entre com o seu usuário e senha de dona, os mesmos daqui.</li>
+    </ol>
+    <p class="rotulo" style="margin-top:10px">Dica: salve o endereço nos favoritos. Se não abrir, confira se o Tailscale está ligado (“Connected”) nos dois aparelhos e se este computador está ligado.</p>
+    <div class="linha" style="margin-top:10px"><button class="btn" id="fechar">Fechar</button></div>`);
+  $('#fechar', el).onclick = fecharModal;
+}
 function ligarCartaoPainelSistema(painel) {
   if (!painel || painel.oculto) return;
-  const usaveis = (painel.enderecos || []).filter((e) => e.qr);
+  const casa = $('#sis-casa');
+  if (casa) casa.onclick = () => modalAcessoDeCasa(painel);
+  const usaveis = (painel.enderecos || []).filter((e) => e.qr && e.tipo !== 'remoto');
   $$('[data-sisend]').forEach((b) => (b.onclick = () => {
     const e = usaveis[Number(b.dataset.sisend)];
     const img = $('#sis-qr'); const url = $('#sis-url');
@@ -1475,7 +1509,12 @@ async function modalDiagnosticoPainel() {
           : liberado
             ? 'A porta do painel está liberada para a rede local.'
             : 'O painel ainda não tem liberação própria. Se o celular não abrir, clique em "Liberar no firewall".');
-      html += `<div class="linha" style="margin:8px 0"><button class="btn primario" id="liberar">Liberar no firewall</button><span class="rotulo">O Windows vai pedir permissão de administrador: clique em Sim. Libera só a porta ${d.porta}, só para aparelhos da rede local.</span></div>`;
+      const remoto = d.testes.find((t) => t.tipo === 'remoto');
+      if (remoto) html += item(d.remoto_liberado ? true : false, 'Acesso de casa (Tailscale)',
+        d.remoto_liberado
+          ? `Liberado. De casa, com o Tailscale ligado, abra <b>${esc(remoto.url)}/sistema</b>.`
+          : 'O Tailscale está instalado, mas o firewall ainda não aceita o acesso de casa. Clique em "Liberar no firewall".');
+      html += `<div class="linha" style="margin:8px 0"><button class="btn primario" id="liberar">Liberar no firewall</button><span class="rotulo">O Windows vai pedir permissão de administrador: clique em Sim. Libera só a porta ${d.porta}, só para aparelhos da rede local e do Tailscale da casa.</span></div>`;
     }
   }
   html += item(null, 'Se ainda não abrir: o roteador e o celular',

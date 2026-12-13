@@ -7,6 +7,14 @@ const { execFile } = require('child_process');
 // Placas que não levam ao roteador da casa (máquinas virtuais, VPN, WSL...).
 const VIRTUAL = /virtual|vbox|vmware|vethernet|hyper-v|wsl|docker|tailscale|zerotier|hamachi|radmin|loopback|bluetooth|\btap\b|\btun\b|vpn|npcap|teredo|isatap|nordlynx|wireguard/i;
 
+// Endereços do Tailscale (100.64.0.0/10): rede privada e criptografada entre os aparelhos da conta da casa.
+// É por eles que a dona acessa o sistema de casa, sem abrir porta no roteador.
+const FAIXA_TAILSCALE = '100.64.0.0/10';
+function ehTailscale(ip) {
+  const m = /^100\.(\d+)\./.exec(String(ip));
+  return !!m && Number(m[1]) >= 64 && Number(m[1]) <= 127;
+}
+
 function ipPrivado(ip) {
   return /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(ip);
 }
@@ -43,6 +51,7 @@ function classificarEnderecos(interfaces, principal) {
       if (i.internal) continue;
       let tipo;
       if (i.address.startsWith('169.254.')) tipo = 'sem_rede';
+      else if (ehTailscale(i.address)) tipo = 'remoto';
       else if (VIRTUAL.test(nome)) tipo = 'virtual';
       else if (i.address === principal) tipo = 'principal';
       else if (ipPrivado(i.address)) tipo = 'rede';
@@ -50,7 +59,7 @@ function classificarEnderecos(interfaces, principal) {
       lista.push({ nome, ip: i.address, tipo });
     }
   }
-  const ordem = { principal: 0, rede: 1, outro: 2, virtual: 3, sem_rede: 4 };
+  const ordem = { principal: 0, rede: 1, outro: 2, remoto: 3, virtual: 4, sem_rede: 5 };
   return lista.sort((a, b) => ordem[a.tipo] - ordem[b.tipo]);
 }
 
@@ -80,19 +89,20 @@ $exe = '${aspas(exe)}'
 $perfis = @(Get-NetConnectionProfile | ForEach-Object { @{ placa = $_.InterfaceAlias; rede = $_.Name; categoria = [string]$_.NetworkCategory } })
 $gw = @(Get-NetIPConfiguration | Where-Object { $_.IPv4DefaultGateway } | ForEach-Object { @{ placa = $_.InterfaceAlias; roteador = $_.IPv4DefaultGateway.NextHop; ip = ($_.IPv4Address | Select-Object -First 1).IPAddress } })
 $regras = @(Get-NetFirewallApplicationFilter | Where-Object { $_.Program -eq $exe } | Get-NetFirewallRule | Where-Object { [string]$_.Direction -eq 'Inbound' } | ForEach-Object { @{ nome = $_.DisplayName; acao = [string]$_.Action; perfil = [string]$_.Profile; ativa = [string]$_.Enabled } })
-$nossa = @(Get-NetFirewallRule -DisplayName '${NOME_REGRA}' | ForEach-Object { @{ nome = $_.DisplayName; acao = [string]$_.Action; perfil = [string]$_.Profile; ativa = [string]$_.Enabled } })
+$nossa = @(Get-NetFirewallRule -DisplayName '${NOME_REGRA}' | ForEach-Object { @{ nome = $_.DisplayName; acao = [string]$_.Action; perfil = [string]$_.Profile; ativa = [string]$_.Enabled; remoto = ((@($_ | Get-NetFirewallAddressFilter | ForEach-Object { $_.RemoteAddress })) -join ',') } })
 @{ perfis = $perfis; roteadores = $gw; regras = $regras; nossa = $nossa } | ConvertTo-Json -Depth 4 -Compress
 `;
 }
 
-// Roda como administrador: tira os bloqueios do programa e libera a porta só para a rede local.
+// Roda como administrador: tira os bloqueios do programa e libera a porta só para a rede local e para os
+// aparelhos do Tailscale da casa (acesso de casa). Ninguém de fora, pela internet aberta, alcança a porta.
 function scriptLiberar(exe, porta) {
   return `
 $ErrorActionPreference = 'Stop'
 $exe = '${aspas(exe)}'
 Get-NetFirewallApplicationFilter | Where-Object { $_.Program -eq $exe } | Get-NetFirewallRule | Where-Object { [string]$_.Direction -eq 'Inbound' -and [string]$_.Action -eq 'Block' } | Remove-NetFirewallRule
 Get-NetFirewallRule -DisplayName '${NOME_REGRA}' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
-New-NetFirewallRule -DisplayName '${NOME_REGRA}' -Direction Inbound -Action Allow -Protocol TCP -LocalPort ${Number(porta)} -Program $exe -Profile Any -RemoteAddress LocalSubnet | Out-Null
+New-NetFirewallRule -DisplayName '${NOME_REGRA}' -Direction Inbound -Action Allow -Protocol TCP -LocalPort ${Number(porta)} -Program $exe -Profile Any -RemoteAddress @('LocalSubnet','${FAIXA_TAILSCALE}') | Out-Null
 `;
 }
 
@@ -118,6 +128,11 @@ async function diagnosticoWindows(exe, porta) {
   }
 }
 
+// A regra do firewall já aceita o Tailscale? (versões até a 1.4 liberavam só a rede local)
+function regraAceitaRemoto(nossa) {
+  return (nossa || []).some((r) => r.acao === 'Allow' && r.ativa === 'True' && /100\.64\.0\.0/.test(String(r.remoto || '')));
+}
+
 // Abre a janela de permissão do Windows (UAC). A pessoa precisa clicar em "Sim".
 async function liberarFirewall(exe, porta) {
   if (process.platform !== 'win32') return { erro: 'Só funciona no Windows.' };
@@ -130,7 +145,7 @@ async function liberarFirewall(exe, porta) {
 }
 
 function comandoManual(porta) {
-  return `netsh advfirewall firewall add rule name="${NOME_REGRA}" dir=in action=allow protocol=TCP localport=${Number(porta)} profile=any remoteip=localsubnet`;
+  return `netsh advfirewall firewall add rule name="${NOME_REGRA}" dir=in action=allow protocol=TCP localport=${Number(porta)} profile=any remoteip=localsubnet,${FAIXA_TAILSCALE}`;
 }
 
-module.exports = { enderecosLocais, classificarEnderecos, ipPrincipal, testarEndereco, diagnosticoWindows, liberarFirewall, comandoManual, scriptLiberar, scriptDiagnostico };
+module.exports = { ehTailscale, regraAceitaRemoto, FAIXA_TAILSCALE, enderecosLocais, classificarEnderecos, ipPrincipal, testarEndereco, diagnosticoWindows, liberarFirewall, comandoManual, scriptLiberar, scriptDiagnostico };

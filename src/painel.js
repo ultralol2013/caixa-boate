@@ -1,4 +1,4 @@
-// Servidor do painel das meninas: funciona só dentro do Wi-Fi da casa, sem internet.
+// Servidor do painel das meninas: funciona dentro do Wi-Fi da casa, sem internet, e de casa pelo Tailscale (ACESSO-DE-CASA.md).
 // Cada menina entra com o código (ou CPF) e a senha dela e só vê os próprios dados, sem poder alterar nada.
 const http = require('http');
 const { enderecosLocais } = require('./rede');

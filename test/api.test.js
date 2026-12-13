@@ -721,12 +721,20 @@ function comoDona(api) {
     assert.deepStrictEqual(l.map((e) => [e.ip, e.tipo]), [
       ['192.168.0.15', 'principal'], ['192.168.56.1', 'virtual'], ['172.22.80.1', 'virtual'], ['169.254.10.2', 'sem_rede'],
     ]);
+    // Tailscale (acesso de casa) aparece como "remoto", depois da rede da casa e antes das virtuais
+    const comTs = rede.classificarEnderecos({ ...ifs, Tailscale: [{ family: 'IPv4', address: '100.101.7.9', internal: false }] }, '192.168.0.15');
+    assert.deepStrictEqual(comTs.slice(0, 2).map((e) => [e.ip, e.tipo]), [['192.168.0.15', 'principal'], ['100.101.7.9', 'remoto']]);
+    assert.strictEqual(rede.ehTailscale('100.128.0.1'), false);
+    assert.strictEqual(rede.ehTailscale('100.64.0.1'), true);
+    assert.strictEqual(rede.regraAceitaRemoto([{ acao: 'Allow', ativa: 'True', remoto: 'LocalSubnet' }]), false);
+    assert.strictEqual(rede.regraAceitaRemoto([{ acao: 'Allow', ativa: 'True', remoto: 'LocalSubnet,100.64.0.0/255.192.0.0' }]), true);
     // Sem saber a rota, a placa comum da rede local vem antes da virtual
     assert.strictEqual(rede.classificarEnderecos(ifs, null)[0].ip, '192.168.0.15');
     // Liberação do firewall: só a porta, só a rede local, e tira bloqueios do programa
     const sc = rede.scriptLiberar("C:\\Program Files\\Caixa Boate\\Caixa d'Boate.exe", 3700);
     assert.match(sc, /-LocalPort 3700/);
-    assert.match(sc, /-RemoteAddress LocalSubnet/);
+    assert.match(sc, /-RemoteAddress @\('LocalSubnet','100\.64\.0\.0\/10'\)/);
+    assert.match(rede.comandoManual(3700), /remoteip=localsubnet,100\.64\.0\.0\/10/);
     assert.match(sc, /Caixa d''Boate\.exe/);
     assert.match(sc, /Action\] -eq 'Block'|Action -eq 'Block'/);
   });
