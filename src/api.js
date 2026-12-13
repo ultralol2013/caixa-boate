@@ -115,6 +115,11 @@ function centavos(v) {
   return n;
 }
 
+// 12345 -> "R$ 123,45" (mensagens de erro).
+function reais(c) {
+  return 'R$ ' + (c / 100).toFixed(2).replace('.', ',');
+}
+
 function inteiro(v, campo = 'quantidade') {
   const n = Math.round(Number(v));
   if (!Number.isFinite(n)) throw new Error(`${campo} inválida.`);
@@ -429,15 +434,17 @@ class Api {
     });
   }
 
-  // Remove a menina do cadastro. Se ela já tem movimento (comandas, comissões, pagamentos, filipetas),
-  // o registro fica guardado e só some das listas: relatórios, extratos e auditoria continuam iguais.
-  // Sem nenhum movimento, ela é apagada de vez. Não remove quem tem saldo a receber ou está em quarto/saída.
-  excluirMenina({ id }) {
+  // Remove a menina da lista (arquivar). O cadastro NUNCA é apagado: nome, CPF, código, comandas, comissões,
+  // pagamentos, dívidas, filipetas e auditoria ficam guardados, o histórico dela continua aberto e dá para
+  // restaurar depois. Não arquiva quem tem saldo (a receber ou devendo) ou está em quarto/saída: para só
+  // zerar o valor, use acertarSaldoMenina.
+  excluirMenina({ id, motivo }) {
     this._exigeLogin();
     const m = this.db.get('SELECT * FROM meninas WHERE id = ? AND excluida = 0', [id]);
     if (!m) throw new Error('Menina não encontrada.');
     const saldo = this._saldoMenina(m.id).saldo;
-    if (saldo > 0) throw new Error(`${m.nome} ainda tem ${(saldo / 100).toFixed(2).replace('.', ',')} a receber. Pague antes de remover.`);
+    if (saldo > 0) throw new Error(`${m.nome} ainda tem ${reais(saldo)} a receber. Pague ou use "Acertar conta" antes de remover.`);
+    if (saldo < 0) throw new Error(`${m.nome} ainda deve ${reais(-saldo)} à casa. Use "Acertar conta" antes de remover.`);
     const emTempo = this.db.get(
       `SELECT i.id FROM itens i JOIN comandas c ON c.id = i.comanda_id
        WHERE i.menina_id = ? AND i.categoria = 'quarto' AND i.tempo_min > 0 AND i.encerrado_em IS NULL AND i.cancelado = 0 AND c.status != 'cancelada'`,
@@ -449,21 +456,33 @@ class Api {
       [m.id]
     );
     if (pendente) throw new Error(`${m.nome} tem lançamento numa comanda ainda aberta. Feche a comanda antes de remover.`);
-    const usado = (sql) => !!this.db.get(sql, [m.id]);
-    const temHistorico =
-      usado('SELECT 1 FROM itens WHERE menina_id = ? LIMIT 1') ||
-      usado('SELECT 1 FROM menina_lanc WHERE menina_id = ? LIMIT 1') ||
-      usado('SELECT 1 FROM movimentos WHERE menina_id = ? LIMIT 1') ||
-      usado('SELECT 1 FROM filipetas WHERE menina_id = ? LIMIT 1');
     this.db.tx(() => {
-      if (temHistorico) {
-        this.db.run('UPDATE meninas SET excluida = 1, excluida_em = ?, ativo = 0, senha_hash = NULL WHERE id = ?', [agora(), m.id]);
-      } else {
-        this.db.run('DELETE FROM meninas WHERE id = ?', [m.id]);
-      }
-      this._audit('excluir_menina', 'menina', m.id, { nome: m.nome, codigo: m.codigo, cpf: m.cpf, historico_guardado: temHistorico });
+      this.db.run('UPDATE meninas SET excluida = 1, excluida_em = ?, ativo = 0, senha_hash = NULL WHERE id = ?', [agora(), m.id]);
+      this._audit('excluir_menina', 'menina', m.id, { nome: m.nome, codigo: m.codigo, cpf: m.cpf, historico_guardado: true }, String(motivo || '').trim() || null);
     });
-    return { ok: true, historico_guardado: temHistorico };
+    return { ok: true, historico_guardado: true };
+  }
+
+  // Meninas removidas (arquivadas): continuam com histórico e podem voltar.
+  listarMeninasArquivadas() {
+    this._exigeLogin();
+    return this.db.all('SELECT id, nome, cpf, codigo, excluida_em FROM meninas WHERE excluida = 1 ORDER BY nome')
+      .map((m) => ({ ...m, geral: this._saldoMenina(m.id) }));
+  }
+
+  // Traz de volta uma menina removida, com o mesmo código e todo o histórico. Volta inativa se outra
+  // menina já usa o CPF dela (o CPF fica em branco) e sem senha do painel (cadastre uma nova em Editar).
+  restaurarMenina({ id }) {
+    this._exigeLogin();
+    const m = this.db.get('SELECT * FROM meninas WHERE id = ? AND excluida = 1', [id]);
+    if (!m) throw new Error('Menina não encontrada entre as removidas.');
+    const conflito = m.cpf && this.db.get('SELECT nome FROM meninas WHERE cpf = ? AND excluida = 0 AND id != ?', [m.cpf, m.id]);
+    if (conflito) throw new Error(`O CPF dela já está no cadastro de ${conflito.nome}. Corrija esse cadastro antes de restaurar.`);
+    this.db.tx(() => {
+      this.db.run('UPDATE meninas SET excluida = 0, excluida_em = NULL, ativo = 1 WHERE id = ?', [m.id]);
+      this._audit('restaurar_menina', 'menina', m.id, { nome: m.nome, codigo: m.codigo });
+    });
+    return { ok: true };
   }
 
   // ---------- produtos e estoque ----------
@@ -1438,7 +1457,8 @@ class Api {
       [meninaId]
     ).v;
     const pago = this.db.get("SELECT COALESCE(SUM(valor), 0) v FROM movimentos WHERE menina_id = ? AND tipo = 'repasse' AND cancelado = 0", [meninaId]).v;
-    return { ganho, pago, saldo: ganho - pago };
+    const ajustes = this.db.get('SELECT COALESCE(SUM(valor), 0) v FROM menina_ajustes WHERE menina_id = ? AND cancelado = 0', [meninaId]).v;
+    return { ganho, pago, ajustes, saldo: ganho - pago + ajustes };
   }
 
   // Lista das meninas com totais do expediente (caixa) e saldo geral.
@@ -1495,9 +1515,16 @@ class Api {
        WHERE mv.menina_id = ? AND mv.tipo = 'repasse' AND mv.cancelado = 0${filtroM} ORDER BY mv.criado_em, mv.id`,
       pM
     );
+    const ajustes = this.db.all(
+      `SELECT mv.id, mv.criado_em, mv.tipo, mv.valor, mv.descricao, mv.caixa_id, u.nome AS responsavel
+       FROM menina_ajustes mv LEFT JOIN usuarios u ON u.id = mv.usuario_id
+       WHERE mv.menina_id = ? AND mv.cancelado = 0${filtroM} ORDER BY mv.criado_em, mv.id`,
+      pM
+    );
     const pg = lancs.filter((l) => l.tipo === 'pg').reduce((s, l) => s + l.valor_menina, 0);
     const comissao = lancs.filter((l) => l.tipo === 'comissao').reduce((s, l) => s + l.valor_menina, 0);
     const pago = pagamentos.reduce((s, p) => s + p.valor, 0);
+    const ajuste = ajustes.reduce((s, a) => s + a.valor, 0);
     let caixa = null;
     if (caixa_id) {
       const c = this.db.get('SELECT id, aberto_em, fechado_em, status FROM caixas WHERE id = ?', [caixa_id]);
@@ -1512,7 +1539,8 @@ class Api {
       caixa,
       lancamentos: lancs,
       pagamentos,
-      resumo: { pg, comissao, total: pg + comissao, pago, saldo: pg + comissao - pago, qtd_pg: lancs.filter((l) => l.tipo === 'pg').length },
+      ajustes,
+      resumo: { pg, comissao, total: pg + comissao, pago, ajustes: ajuste, saldo: pg + comissao - pago + ajuste, qtd_pg: lancs.filter((l) => l.tipo === 'pg').length },
       geral: this._saldoMenina(m.id),
       filipeta,
     };
@@ -1537,6 +1565,189 @@ class Api {
       this._audit('pagar_menina', 'movimento', id, { menina: m.nome, valor: v, forma });
     });
     return this._saldoMenina(m.id);
+  }
+
+  // ---------- acerto de conta da menina (sem mexer na gaveta) ----------
+  // Dívida: consumo que ela não pagou, vale, multa etc. Desconta do que ela tem a receber; se passar,
+  // ela fica devendo à casa (saldo negativo) até o desconto nas próximas noites ou um acerto.
+  lancarDividaMenina({ menina_id, valor, descricao }) {
+    this._exigeLogin();
+    const m = this._meninaCadastro(menina_id);
+    const v = centavos(valor);
+    if (v <= 0) throw new Error('Informe um valor maior que zero.');
+    const desc = texto(descricao, 'descrição (o que ela está devendo)');
+    return this._ajusteMenina(m, 'divida', -v, desc);
+  }
+
+  // Crédito a favor da menina fora das comandas (ex.: valor que ficou de fora). Só a dona.
+  lancarCreditoMenina({ menina_id, valor, descricao }) {
+    this._exigeAdmin();
+    const m = this._meninaCadastro(menina_id);
+    const v = centavos(valor);
+    if (v <= 0) throw new Error('Informe um valor maior que zero.');
+    return this._ajusteMenina(m, 'credito', v, texto(descricao, 'descrição'));
+  }
+
+  // Zera o saldo (a receber ou a dever) SEM apagar nada e sem tirar dinheiro da gaveta: fica no histórico
+  // como "acerto", com motivo, e pode ser desfeito. Só a dona.
+  acertarSaldoMenina({ menina_id, motivo }) {
+    this._exigeAdmin();
+    const m = this._meninaCadastro(menina_id);
+    const mot = texto(motivo, 'motivo do acerto');
+    const { saldo } = this._saldoMenina(m.id);
+    if (!saldo) throw new Error(`O saldo de ${m.nome} já está zerado.`);
+    const desc = saldo > 0 ? `Acerto: zerou ${reais(saldo)} a receber — ${mot}` : `Acerto: perdoou dívida de ${reais(-saldo)} — ${mot}`;
+    return this._ajusteMenina(m, 'acerto', -saldo, desc);
+  }
+
+  // Desfaz uma dívida/crédito/acerto lançado por engano. Fica marcado como cancelado no histórico.
+  cancelarAjusteMenina({ id, motivo }) {
+    this._exigeAdmin();
+    const mot = texto(motivo, 'motivo');
+    const a = this.db.get('SELECT * FROM menina_ajustes WHERE id = ?', [id]);
+    if (!a) throw new Error('Lançamento não encontrado.');
+    if (a.cancelado) throw new Error('Esse lançamento já foi cancelado.');
+    this.db.tx(() => {
+      this.db.run('UPDATE menina_ajustes SET cancelado = 1, cancelado_em = ?, cancelado_por = ?, cancel_motivo = ? WHERE id = ?', [agora(), this.usuario.id, mot, a.id]);
+      this._audit('cancelar_ajuste_menina', 'menina', a.menina_id, { ajuste_id: a.id, tipo: a.tipo, valor: a.valor, descricao: a.descricao }, mot);
+    });
+    return this._saldoMenina(a.menina_id);
+  }
+
+  _meninaCadastro(id) {
+    const m = this.db.get('SELECT * FROM meninas WHERE id = ?', [id]);
+    if (!m) throw new Error('Escolha a menina.');
+    return m;
+  }
+
+  _ajusteMenina(m, tipo, valor, descricao) {
+    this.db.tx(() => {
+      const id = this.db.run(
+        'INSERT INTO menina_ajustes (menina_id, caixa_id, tipo, valor, descricao, usuario_id, criado_em) VALUES (?,?,?,?,?,?,?)',
+        [m.id, this._caixaAbertoOuNulo(), tipo, valor, descricao, this.usuario.id, agora()]
+      );
+      this._audit(`${tipo}_menina`, 'menina', m.id, { ajuste_id: id, nome: m.nome, valor, descricao });
+    });
+    return this._saldoMenina(m.id);
+  }
+
+  // ---------- histórico detalhado da menina ----------
+  // Tudo o que aconteceu com ela no período, separado por dia (dia do expediente em que foi lançado):
+  // PGs (valor do programa e a parte dela), quartos/saídas, comissões de bebida, pagamentos recebidos,
+  // dívidas/consumos, acertos e o saldo dia a dia. Também mostra o que está em comanda ainda aberta
+  // (consumação/programa ainda não pago pelo cliente). Funciona para meninas removidas também.
+  historicoMenina({ menina_id, de, ate }) {
+    this._exigeLogin();
+    const m = this.db.get('SELECT id, nome, codigo, cpf, ativo, excluida, excluida_em FROM meninas WHERE id = ?', [menina_id]);
+    if (!m) throw new Error('Menina não encontrada.');
+    if (!de || !ate) throw new Error('Informe o período.');
+    const diaLocal = (iso) => {
+      const d = new Date(iso);
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    };
+    const aberturas = new Map(this.db.all('SELECT id, aberto_em FROM caixas').map((c) => [c.id, c.aberto_em]));
+    const diaDe = (caixaId, iso) => diaLocal(aberturas.get(caixaId) || iso);
+    const linhas = [];
+
+    // PG e comissão (comandas fechadas), com o valor cobrado do cliente e a parte dela
+    for (const l of this.db.all(
+      `SELECT l.id, l.criado_em, l.tipo, l.descricao, l.valor_venda, l.valor_menina, l.caixa_id, c.numero AS comanda_numero, u.nome AS responsavel
+       FROM menina_lanc l JOIN comandas c ON c.id = l.comanda_id LEFT JOIN usuarios u ON u.id = l.usuario_id
+       WHERE l.menina_id = ? AND l.cancelado = 0 AND c.status = 'fechada' AND l.criado_em >= ? AND l.criado_em < ?`,
+      [m.id, de, ate]
+    )) {
+      linhas.push({ origem: 'lanc', id: l.id, criado_em: l.criado_em, dia: diaDe(l.caixa_id, l.criado_em), caixa_id: l.caixa_id, tipo: l.tipo,
+        descricao: l.descricao, comanda_numero: l.comanda_numero, valor_venda: l.valor_venda, valor: l.valor_menina, responsavel: l.responsavel });
+    }
+    // Quartos e saídas dela (informativo: o valor é da casa, não entra no saldo dela)
+    for (const i of this.db.all(
+      `SELECT i.id, i.criado_em, i.descricao, i.total, i.quarto_tipo, i.tempo_min, c.caixa_id, c.numero AS comanda_numero
+       FROM itens i JOIN comandas c ON c.id = i.comanda_id
+       WHERE i.menina_id = ? AND i.categoria = 'quarto' AND i.cancelado = 0 AND c.status = 'fechada' AND i.criado_em >= ? AND i.criado_em < ?`,
+      [m.id, de, ate]
+    )) {
+      linhas.push({ origem: 'item', id: i.id, criado_em: i.criado_em, dia: diaDe(i.caixa_id, i.criado_em), caixa_id: i.caixa_id,
+        tipo: i.quarto_tipo === 'saida' ? 'saida' : 'quarto', descricao: i.descricao + (i.tempo_min ? ` (${i.tempo_min} min)` : ''),
+        comanda_numero: i.comanda_numero, valor_venda: i.total, valor: 0, responsavel: null });
+    }
+    // Pagamentos feitos a ela
+    for (const p of this.db.all(
+      `SELECT mv.id, mv.criado_em, mv.valor, mv.forma, mv.descricao, mv.caixa_id, u.nome AS responsavel
+       FROM movimentos mv LEFT JOIN usuarios u ON u.id = mv.usuario_id
+       WHERE mv.menina_id = ? AND mv.tipo = 'repasse' AND mv.cancelado = 0 AND mv.criado_em >= ? AND mv.criado_em < ?`,
+      [m.id, de, ate]
+    )) {
+      linhas.push({ origem: 'pagamento', id: p.id, criado_em: p.criado_em, dia: diaDe(p.caixa_id, p.criado_em), caixa_id: p.caixa_id, tipo: 'pagamento',
+        descricao: p.descricao + (p.forma !== 'dinheiro' ? ' (outro meio)' : ''), valor: -p.valor, responsavel: p.responsavel });
+    }
+    // Dívidas, créditos e acertos (os cancelados aparecem riscados, sem contar)
+    for (const a of this.db.all(
+      `SELECT a.*, u.nome AS responsavel, uc.nome AS cancelado_por_nome FROM menina_ajustes a
+       LEFT JOIN usuarios u ON u.id = a.usuario_id LEFT JOIN usuarios uc ON uc.id = a.cancelado_por
+       WHERE a.menina_id = ? AND a.criado_em >= ? AND a.criado_em < ?`,
+      [m.id, de, ate]
+    )) {
+      linhas.push({ origem: 'ajuste', id: a.id, criado_em: a.criado_em, dia: diaDe(a.caixa_id, a.criado_em), caixa_id: a.caixa_id, tipo: a.tipo,
+        descricao: a.descricao, valor: a.valor, responsavel: a.responsavel, cancelado: a.cancelado ? 1 : 0,
+        cancelamento: a.cancelado ? { em: a.cancelado_em, por: a.cancelado_por_nome, motivo: a.cancel_motivo } : null });
+    }
+    linhas.sort((x, y) => (x.dia < y.dia ? -1 : x.dia > y.dia ? 1 : x.criado_em < y.criado_em ? -1 : x.criado_em > y.criado_em ? 1 : 0));
+
+    // Saldo antes do período (mesmas regras do saldo geral)
+    const antes = (sql) => this.db.get(sql, [m.id, de]).v;
+    const saldoAnterior =
+      antes(`SELECT COALESCE(SUM(l.valor_menina),0) v FROM menina_lanc l JOIN comandas c ON c.id = l.comanda_id
+             WHERE l.menina_id = ? AND l.cancelado = 0 AND c.status = 'fechada' AND l.criado_em < ?`) -
+      antes("SELECT COALESCE(SUM(valor),0) v FROM movimentos WHERE menina_id = ? AND tipo = 'repasse' AND cancelado = 0 AND criado_em < ?") +
+      antes('SELECT COALESCE(SUM(valor),0) v FROM menina_ajustes WHERE menina_id = ? AND cancelado = 0 AND criado_em < ?');
+
+    const vazio = () => ({ qtd_pg: 0, pg_cliente: 0, pg: 0, comissao: 0, qtd_bebidas: 0, quartos: 0, saidas: 0, quarto_valor: 0,
+      pago: 0, dividas: 0, creditos: 0, acertos: 0, saldo_dia: 0 });
+    const somar = (t, l) => {
+      if (l.cancelado) return;
+      if (l.tipo === 'pg') { t.qtd_pg++; t.pg_cliente += l.valor_venda; t.pg += l.valor; }
+      else if (l.tipo === 'comissao') { t.qtd_bebidas++; t.comissao += l.valor; }
+      else if (l.tipo === 'quarto') { t.quartos++; t.quarto_valor += l.valor_venda; }
+      else if (l.tipo === 'saida') { t.saidas++; t.quarto_valor += l.valor_venda; }
+      else if (l.tipo === 'pagamento') t.pago += -l.valor;
+      else if (l.tipo === 'divida') t.dividas += -l.valor;
+      else if (l.tipo === 'credito') t.creditos += l.valor;
+      else if (l.tipo === 'acerto') t.acertos += l.valor;
+      t.saldo_dia += l.valor;
+    };
+    const porDia = new Map();
+    const totais = vazio();
+    for (const l of linhas) {
+      if (!porDia.has(l.dia)) porDia.set(l.dia, { dia: l.dia, ...vazio(), linhas: [] });
+      const d = porDia.get(l.dia);
+      d.linhas.push(l);
+      somar(d, l);
+      somar(totais, l);
+    }
+    let acumulado = saldoAnterior;
+    const dias = [...porDia.values()].map((d) => {
+      acumulado += d.saldo_dia;
+      return { ...d, saldo_acumulado: acumulado };
+    });
+
+    // Em comanda ainda aberta: cliente ainda não pagou, ainda não entrou no saldo dela
+    const pendentes = this.db.all(
+      `SELECT l.id, l.criado_em, l.tipo, l.descricao, l.valor_venda, l.valor_menina AS valor, c.numero AS comanda_numero
+       FROM menina_lanc l JOIN comandas c ON c.id = l.comanda_id
+       WHERE l.menina_id = ? AND l.cancelado = 0 AND c.status = 'aberta' ORDER BY l.criado_em`,
+      [m.id]
+    );
+
+    return {
+      menina: m,
+      periodo: { de, ate },
+      saldo_anterior: saldoAnterior,
+      saldo_final: acumulado,
+      totais,
+      dias,
+      pendentes,
+      geral: this._saldoMenina(m.id),
+    };
   }
 
   // Filipetas: geradas no fechamento do caixa. Ficam pendentes até a entrega.
@@ -1688,8 +1899,9 @@ class Api {
       `SELECT x.id, x.aberto_em, x.fechado_em, x.status FROM caixas x
        WHERE x.status = 'aberto' OR EXISTS (SELECT 1 FROM menina_lanc l WHERE l.caixa_id = x.id AND l.menina_id = ? AND l.cancelado = 0)
           OR EXISTS (SELECT 1 FROM movimentos mv WHERE mv.caixa_id = x.id AND mv.menina_id = ? AND mv.tipo = 'repasse' AND mv.cancelado = 0)
+          OR EXISTS (SELECT 1 FROM menina_ajustes a WHERE a.caixa_id = x.id AND a.menina_id = ? AND a.cancelado = 0)
        ORDER BY x.id DESC LIMIT 60`,
-      [m.id, m.id]
+      [m.id, m.id, m.id]
     ).map((c) => ({ ...c, resumo: this._extratoMenina({ menina_id: m.id, caixa_id: c.id }).resumo }));
     const escolhido = Number(caixa_id) && dias.some((d) => d.id === Number(caixa_id)) ? Number(caixa_id) : dias[0] && dias[0].id;
     const atual = escolhido ? this._extratoMenina({ menina_id: m.id, caixa_id: escolhido }) : null;
@@ -1698,6 +1910,7 @@ class Api {
       resumo: e.resumo,
       lancamentos: e.lancamentos.map((l) => ({ id: l.id, criado_em: l.criado_em, tipo: l.tipo, descricao: l.descricao, valor: l.valor_menina })),
       pagamentos: e.pagamentos.map((p) => ({ id: p.id, criado_em: p.criado_em, valor: p.valor })),
+      ajustes: e.ajustes.map((a) => ({ id: a.id, criado_em: a.criado_em, tipo: a.tipo, descricao: a.descricao, valor: a.valor })),
     };
     return {
       menina: { nome: m.nome, codigo: m.codigo },

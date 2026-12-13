@@ -49,6 +49,13 @@ CREATE TABLE IF NOT EXISTS filipetas (
 CREATE TABLE IF NOT EXISTS gerente_pag (
   id INTEGER PRIMARY KEY, gerente_id INTEGER NOT NULL, valor INTEGER NOT NULL, forma TEXT NOT NULL,
   caixa_id INTEGER, obs TEXT, cancelado INTEGER NOT NULL DEFAULT 0, usuario_id INTEGER, criado_em TEXT NOT NULL);
+-- Lançamentos manuais na conta da menina, fora das comandas. valor é o efeito no saldo dela:
+-- negativo = dívida/consumo que ela deve à casa ou acerto que zera o que ela tinha a receber;
+-- positivo = crédito a favor dela ou acerto que perdoa uma dívida.
+CREATE TABLE IF NOT EXISTS menina_ajustes (
+  id INTEGER PRIMARY KEY, menina_id INTEGER NOT NULL, caixa_id INTEGER, tipo TEXT NOT NULL, valor INTEGER NOT NULL,
+  descricao TEXT NOT NULL, cancelado INTEGER NOT NULL DEFAULT 0, cancelado_em TEXT, cancelado_por INTEGER, cancel_motivo TEXT,
+  usuario_id INTEGER, criado_em TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS auditoria (
   id INTEGER PRIMARY KEY, criado_em TEXT NOT NULL, usuario_id INTEGER, usuario_nome TEXT, acao TEXT NOT NULL,
   entidade TEXT, entidade_id INTEGER, detalhes TEXT, motivo TEXT);
