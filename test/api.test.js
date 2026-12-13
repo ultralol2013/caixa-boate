@@ -936,6 +936,153 @@ function comoDona(api) {
     assert.strictEqual(rel.gerente.quarto, 30000);
   });
 
+  await teste('programa pago antes: PG + quarto na hora, a bebida fica para o fim, sem contar duas vezes', async () => {
+    const { api, cerveja, ana } = await novoSistema();
+    api.salvarProduto({ id: cerveja, nome: 'Cerveja', categoria: 'Bebidas', preco: 1500, comissao: 500, controla_estoque: true });
+    api.salvarConfiguracao({ taxa_modo: 'relatorio', taxa_perc: 10, taxa_base: 'tudo', com_gerente_bar: 10, com_gerente_quarto: 10, com_gerente_bebida_ativa: true, perc_debito: 20 });
+    comoGerente(api);
+    assert.strictEqual(api.configuracao().programa_antes, '1'); // ligado por padrão
+    api.abrirCaixa({ valor_inicial: 10000 });
+    let c = api.abrirComanda({ numero: '7', cliente: 'Mesa 2' });
+    api.adicionarProduto({ comanda_id: c.id, produto_id: cerveja, qtd: 2, menina_id: ana }); // BAR 30,00
+    api.lancarPGQuarto({ comanda_id: c.id, menina_id: ana, quarto: '3', valor_pg: 20000, valor_quarto: 10000, tempo_min: 30 });
+
+    // a prévia traz só o programa (e a taxa sobre ele)
+    const prev = api.previaPrograma({ comanda_id: c.id });
+    assert.strictEqual(prev.bar, 0);
+    assert.strictEqual(prev.pg, 20000);
+    assert.strictEqual(prev.quarto, 10000);
+    assert.strictEqual(prev.taxa, 3000);
+    // não aceita cobrar bebida aqui nem valor errado
+    assert.throws(() => api.pagarPrograma({ comanda_id: c.id, recebimentos: [
+      { categoria: 'pg', forma: 'dinheiro', valor: 20000 }, { categoria: 'quarto', forma: 'debito', valor: 10000 },
+      { categoria: 'taxa', forma: 'dinheiro', valor: 3000 }, { categoria: 'bar', forma: 'dinheiro', valor: 3000 }] }), /BAR/);
+    assert.throws(() => api.pagarPrograma({ comanda_id: c.id, recebimentos: [{ categoria: 'pg', forma: 'dinheiro', valor: 20000 }] }), /QUARTO/);
+    assert.strictEqual(api.comanda(c.id).pg, 20000); // nada mudou depois do erro
+
+    const r = api.pagarPrograma({ comanda_id: c.id, recebimentos: [
+      { categoria: 'pg', forma: 'dinheiro', valor: 20000 }, { categoria: 'quarto', forma: 'debito', valor: 10000 },
+      { categoria: 'taxa', forma: 'dinheiro', valor: 3000 }] });
+    // a comanda do cliente segue aberta só com a bebida
+    assert.strictEqual(r.status, 'aberta');
+    assert.strictEqual(r.bar, 3000);
+    assert.strictEqual(r.quarto, 0);
+    assert.strictEqual(r.pg, 0);
+    assert.strictEqual(r.taxa, 300);
+    assert.strictEqual(r.pago_antes, 33000);
+    assert.strictEqual(r.pagos_antes.length, 1);
+    assert.strictEqual(r.pago.status, 'fechada');
+    assert.strictEqual(r.pago.numero, '7');
+    assert.strictEqual(r.pago.total, 33000);
+    assert.throws(() => api.previaPrograma({ comanda_id: c.id }), /Não há programa/);
+    // o item pago não pode mais ser cancelado pela gerente
+    assert.throws(() => api.cancelarItem({ item_id: r.pago.itens[0].id }), /fechada/);
+    // continua aparecendo uma comanda só na lista, com o valor já pago
+    const lista = api.listarComandas({ status: 'aberta' });
+    assert.strictEqual(lista.length, 1);
+    assert.strictEqual(lista[0].pago_antes, 33000);
+    assert.strictEqual(lista[0].subtotal, 3000);
+    // o tempo do quarto continua correndo, e o tempo a mais cobrado cai na comanda aberta do cliente
+    const t = api.emAndamento().lista[0];
+    assert.strictEqual(t.comanda_numero, '7');
+    const pr = api.prorrogarTempo({ item_id: t.id, minutos: 15, valor_quarto: 5000 });
+    assert.strictEqual(pr.comandaLancada.id, c.id);
+    assert.strictEqual(pr.comandaLancada.nova, false);
+    // a menina já tem o PG na conta dela (pode receber antes do fim)
+    assert.strictEqual(api.extratoMenina({ menina_id: ana, caixa_id: c.caixa_id }).resumo.pg, 20000);
+
+    // fecha o resto no fim: bebida + o quarto a mais
+    c = api.comanda(c.id);
+    assert.strictEqual(c.bar, 3000);
+    assert.strictEqual(c.quarto, 5000);
+    api.fecharComanda({ comanda_id: c.id, recebimentos: [
+      { categoria: 'bar', forma: 'dinheiro', valor: 3000 }, { categoria: 'quarto', forma: 'dinheiro', valor: 5000 },
+      { categoria: 'taxa', forma: 'dinheiro', valor: 800 }] });
+
+    // caixa: cada valor uma vez só
+    const cx = api.caixaAtual();
+    assert.strictEqual(cx.totais.bar, 3000);
+    assert.strictEqual(cx.totais.quarto, 15000);
+    assert.strictEqual(cx.totais.pg, 20000);
+    assert.strictEqual(cx.totais.taxa, 3800);
+    assert.strictEqual(cx.totais.total, 41800);
+    assert.strictEqual(cx.comandas.fechadas, 1); // o programa pago antes não vira outra comanda
+    assert.strictEqual(cx.meninas.pg, 20000);
+    assert.strictEqual(cx.meninas.comissao, 1000);
+    // comissão do gerente: BAR 30 - comissões 10 = 20 → 2,00; QUARTO 150 → 15,00
+    const g = api.comissaoGerente({});
+    assert.strictEqual(g.periodo.comissao_bar, 200);
+    assert.strictEqual(g.periodo.comissao_quarto, 1500);
+    comoDona(api);
+    const rel = api.relatorio({ de: '2000-01-01', ate: '2999-01-01' });
+    assert.strictEqual(rel.comandas, 1);
+    assert.strictEqual(rel.total, 41800);
+    assert.strictEqual(rel.cartao + rel.pix + rel.dinheiro, rel.total);
+    assert.strictEqual(rel.quartoSaida.quarto.qtd, 2);
+    assert.strictEqual(rel.meninas[0].pg, 20000);
+    // porcentagem do débito registrada uma vez, só sobre o quarto pago no cartão
+    const perc = api.relatorioPorcentagens({ de: '2000-01-01', ate: '2999-01-01' });
+    assert.strictEqual(perc.total, 2000);
+    // dinheiro esperado: troco 100 + dinheiro recebido (200 + 30 + 30 + 50 + 8) = 418
+    assert.strictEqual(api.caixaAtual().dona.esperado, 10000 + 20000 + 3000 + 3000 + 5000 + 800);
+    // auditoria
+    const aud = api.auditoria({ entidade: 'comanda' });
+    const a = aud.find((x) => x.acao === 'pagar_programa');
+    assert.ok(a && a.entidade_id === c.id);
+    assert.strictEqual(JSON.parse(a.detalhes).total, 33000);
+  });
+
+  await teste('programa pago antes: opcional, por menina, e comanda sem bebida fecha sem cobrar de novo', async () => {
+    const { api, ana } = await novoSistema();
+    const bia = api.salvarMenina({ nome: 'Bia' });
+    comoGerente(api);
+    api.abrirCaixa({ valor_inicial: 0 });
+    let c = api.abrirComanda({ numero: '9' });
+    api.lancarPGQuarto({ comanda_id: c.id, menina_id: ana, quarto: '1', valor_pg: 10000, valor_quarto: 5000 });
+    api.lancarPGQuarto({ comanda_id: c.id, menina_id: bia, quarto: '2', valor_pg: 12000, valor_quarto: 5000 });
+    c = api.comanda(c.id);
+    // escolhe só o programa da Ana (o PG leva junto o quarto ligado a ele)
+    const pgAna = c.itens.find((i) => i.categoria === 'pg' && i.menina_id === ana);
+    const prev = api.previaPrograma({ comanda_id: c.id, item_ids: [pgAna.id] });
+    assert.strictEqual(prev.pg, 10000);
+    assert.strictEqual(prev.quarto, 5000);
+    let r = api.pagarPrograma({ comanda_id: c.id, item_ids: [pgAna.id], recebimentos: [
+      { categoria: 'pg', forma: 'pix', valor: 10000 }, { categoria: 'quarto', forma: 'pix', valor: 5000 }] });
+    assert.strictEqual(r.pg, 12000);
+    assert.strictEqual(r.quarto, 5000);
+    // depois a da Bia
+    r = api.pagarPrograma({ comanda_id: c.id, recebimentos: [
+      { categoria: 'pg', forma: 'dinheiro', valor: 12000 }, { categoria: 'quarto', forma: 'dinheiro', valor: 5000 }] });
+    assert.strictEqual(r.subtotal, 0);
+    assert.strictEqual(r.pagos_antes.length, 2);
+    // o cliente não bebeu: a comanda fecha sem receber mais nada
+    r = api.fecharComanda({ comanda_id: c.id, recebimentos: [] });
+    assert.strictEqual(r.status, 'fechada');
+    assert.strictEqual(api.caixaAtual().totais.total, 32000);
+    // comanda vazia sem nada pago continua não fechando
+    const v = api.abrirComanda({ numero: '10' });
+    assert.throws(() => api.fecharComanda({ comanda_id: v.id, recebimentos: [] }), /vazia/);
+    // cancelar a comanda depois de pagar o programa: o programa continua pago
+    let w = api.abrirComanda({ numero: '11' });
+    api.adicionarAvulso({ comanda_id: w.id, descricao: 'Entrada', valor: 2000 });
+    api.lancarPGQuarto({ comanda_id: w.id, menina_id: ana, valor_pg: 10000 });
+    api.pagarPrograma({ comanda_id: w.id, recebimentos: [{ categoria: 'pg', forma: 'dinheiro', valor: 10000 }] });
+    api.cancelarComanda({ comanda_id: w.id, motivo: 'cliente foi embora' });
+    assert.strictEqual(api.caixaAtual().totais.pg, 32000);
+    assert.strictEqual(api.extratoMenina({ menina_id: ana, caixa_id: w.caixa_id }).resumo.pg, 20000);
+
+    // a dona desliga a opção: o botão some e a API recusa; o fechamento normal continua igual
+    comoDona(api);
+    api.salvarConfiguracao({ programa_antes: false });
+    comoGerente(api);
+    assert.strictEqual(api.configuracao().programa_antes, '0');
+    const z = api.abrirComanda({ numero: '12' });
+    api.lancarPGQuarto({ comanda_id: z.id, menina_id: ana, valor_pg: 10000 });
+    assert.throws(() => api.previaPrograma({ comanda_id: z.id }), /desligado/);
+    assert.throws(() => api.pagarPrograma({ comanda_id: z.id, recebimentos: [{ categoria: 'pg', forma: 'dinheiro', valor: 10000 }] }), /desligado/);
+    assert.strictEqual(api.fecharComanda({ comanda_id: z.id, recebimentos: [{ categoria: 'pg', forma: 'dinheiro', valor: 10000 }] }).status, 'fechada');
+  });
+
   if (falhas) {
     console.log(`\n${falhas} teste(s) falharam.`);
     process.exit(1);

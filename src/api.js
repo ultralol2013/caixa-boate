@@ -52,6 +52,9 @@ const CONFIG_PADRAO = {
   // Tempo do quarto/saída: opções em minutos (separadas por vírgula) e aviso antes do fim, em minutos.
   tempo_opcoes: '30,60',
   tempo_aviso_min: '5',
+  // Pagar o programa antes: mostra na comanda o botão para receber PG + quarto/saída na hora (quando a menina
+  // vai para o quarto). A comanda continua aberta só com a bebida. Opcional: quem não usa fecha tudo no fim.
+  programa_antes: '1',
   painel_ativo: '1',
   painel_porta: '3700',
   // Impressora (térmica ou comum). Vazio = impressora padrão do Windows.
@@ -62,7 +65,7 @@ const CONFIG_PADRAO = {
 
 // Chaves da configuração que a gerente também recebe (nada de porcentagens nem valores da dona).
 const CONFIG_GERENTE = [
-  'empresa_nome', 'empresa_logo', 'empresa_doc', 'quarto_valor_padrao', 'pix_ativo', 'tempo_opcoes', 'tempo_aviso_min',
+  'empresa_nome', 'empresa_logo', 'empresa_doc', 'quarto_valor_padrao', 'pix_ativo', 'tempo_opcoes', 'tempo_aviso_min', 'programa_antes',
   'impressora_nome', 'impressora_largura', 'impressora_silenciosa',
 ];
 
@@ -282,7 +285,7 @@ class Api {
         if (!(n >= 1 && n <= 60)) throw new Error('O aviso antes do fim deve ser entre 1 e 60 minutos.');
         limpo[k] = String(n);
       }
-      else if (k === 'pix_ativo' || k === 'impressora_silenciosa') limpo[k] = v === true || v === '1' || v === 1 ? '1' : '0';
+      else if (k === 'pix_ativo' || k === 'impressora_silenciosa' || k === 'programa_antes') limpo[k] = v === true || v === '1' || v === 1 ? '1' : '0';
       else if (k === 'impressora_largura') {
         if (!['58', '80'].includes(String(v))) throw new Error('Largura do papel inválida (use 58 ou 80 mm).');
         limpo[k] = String(v);
@@ -731,7 +734,7 @@ class Api {
       [id]
     );
     const comandas = this.db.get(
-      `SELECT SUM(status='aberta') abertas, SUM(status='fechada') fechadas, SUM(status='cancelada') canceladas FROM comandas WHERE caixa_id = ?`,
+      `SELECT SUM(status='aberta') abertas, SUM(status='fechada') fechadas, SUM(status='cancelada') canceladas FROM comandas WHERE caixa_id = ? AND origem_id IS NULL`,
       [id]
     );
     const quartoSaida = { quarto: { qtd: 0, total: 0 }, saida: { qtd: 0, total: 0 } };
@@ -923,8 +926,10 @@ class Api {
     const caixa = this._caixaAbertoOuNulo();
     if (!caixa) return [];
     return this.db.all(
-      `SELECT c.*, COALESCE((SELECT SUM(total) FROM itens i WHERE i.comanda_id = c.id AND i.cancelado = 0), 0) AS subtotal
-       FROM comandas c WHERE c.caixa_id = ? ${status ? 'AND c.status = ?' : ''} ORDER BY c.id DESC`,
+      `SELECT c.*, COALESCE((SELECT SUM(total) FROM itens i WHERE i.comanda_id = c.id AND i.cancelado = 0), 0) AS subtotal,
+              COALESCE((SELECT SUM(r.valor) FROM recebimentos r JOIN comandas f ON f.id = r.comanda_id
+                        WHERE f.origem_id = c.id AND f.status = 'fechada'), 0) AS pago_antes
+       FROM comandas c WHERE c.caixa_id = ? AND c.origem_id IS NULL ${status ? 'AND c.status = ?' : ''} ORDER BY c.id DESC`,
       status ? [caixa, status] : [caixa]
     );
   }
@@ -984,14 +989,89 @@ class Api {
     // Taxa de serviço: na comanda aberta segue a configuração atual; depois de fechada vale o que foi gravado.
     let taxa;
     if (c.status === 'aberta') {
-      const t = this._taxaConfig();
-      const partes = { bar, quarto, pg };
-      const base = t.modo === 'desligada' ? 0 : TAXA_BASES[t.base].reduce((s, k) => s + partes[k], 0);
-      taxa = { taxa_modo: t.modo, taxa_perc: t.perc, taxa_base: t.base, taxa_valor: Math.round((base * t.perc) / 100) };
+      taxa = this._taxaPrevista({ bar, quarto, pg });
     } else {
       taxa = { taxa_modo: c.taxa_modo || 'desligada', taxa_perc: c.taxa_perc || 0, taxa_base: null, taxa_valor: c.taxa_valor || 0 };
     }
-    return { ...c, itens, recebimentos, bar, quarto, pg, subtotal, ...taxa, taxa: taxa.taxa_valor, total: subtotal + taxa.taxa_valor };
+    const r = { ...c, itens, recebimentos, bar, quarto, pg, subtotal, ...taxa, taxa: taxa.taxa_valor, total: subtotal + taxa.taxa_valor };
+    // Programa pago antes: as comandas "filhas" já fechadas (PG + quarto/saída recebidos na hora).
+    if (!c.origem_id) {
+      r.pagos_antes = this.db.all("SELECT id FROM comandas WHERE origem_id = ? AND status = 'fechada' ORDER BY id", [c.id]).map((f) => this.comanda(f.id));
+      r.pago_antes = r.pagos_antes.reduce((s, f) => s + f.total, 0);
+    }
+    return r;
+  }
+
+  // Taxa de serviço que a configuração atual cobraria sobre estas partes da comanda.
+  _taxaPrevista(partes) {
+    const t = this._taxaConfig();
+    const base = t.modo === 'desligada' ? 0 : TAXA_BASES[t.base].reduce((s, k) => s + (partes[k] || 0), 0);
+    return { taxa_modo: t.modo, taxa_perc: t.perc, taxa_base: t.base, taxa_valor: Math.round((base * t.perc) / 100) };
+  }
+
+  // ---------- programa pago antes (opcional) ----------
+  // Itens do programa (PG e quarto/saída) ainda não pagos da comanda. item_ids escolhe só alguns
+  // (ex.: duas meninas na mesma comanda); PG e quarto lançados juntos vão sempre juntos.
+  _itensPrograma(comanda_id, item_ids) {
+    let itens = this.db.all("SELECT * FROM itens WHERE comanda_id = ? AND cancelado = 0 AND categoria IN ('pg', 'quarto') ORDER BY id", [comanda_id]);
+    if (Array.isArray(item_ids) && item_ids.length) {
+      const ids = new Set(item_ids.map(Number));
+      for (const i of itens) if (ids.has(i.id) && i.programa_id) ids.add(i.programa_id);
+      for (const i of itens) if (i.programa_id && ids.has(i.programa_id)) ids.add(i.id);
+      itens = itens.filter((i) => ids.has(i.id));
+    }
+    if (!itens.length) throw new Error('Não há programa (PG ou quarto/saída) para pagar nesta comanda.');
+    return itens;
+  }
+
+  _exigeProgramaAntes() {
+    if (this._config().programa_antes === '0') throw new Error('O pagamento do programa antes está desligado nas Configurações.');
+  }
+
+  // Prévia do que será cobrado agora (mesmo formato de uma comanda, para a tela de recebimento).
+  previaPrograma({ comanda_id, item_ids }) {
+    this._exigeLogin();
+    this._exigeProgramaAntes();
+    const c = this._comandaAberta(comanda_id);
+    const itens = this._itensPrograma(c.id, item_ids);
+    const quarto = itens.filter((i) => i.categoria === 'quarto').reduce((s, i) => s + i.total, 0);
+    const pg = itens.filter((i) => i.categoria === 'pg').reduce((s, i) => s + i.total, 0);
+    const taxa = this._taxaPrevista({ bar: 0, quarto, pg });
+    return {
+      id: c.id, numero: c.numero, cliente: c.cliente, status: c.status, programa: true,
+      item_ids: itens.map((i) => i.id), itens, recebimentos: [],
+      bar: 0, quarto, pg, subtotal: quarto + pg, ...taxa, taxa: taxa.taxa_valor, total: quarto + pg + taxa.taxa_valor,
+    };
+  }
+
+  // Recebe o programa na hora. Os itens pagos (e a parte da menina) passam para uma comanda própria, com o
+  // mesmo número, que já nasce fechada: assim caixa, relatório, comissões, porcentagens e taxa de serviço
+  // contam cada real uma vez só, do mesmo jeito que uma comanda normal. A comanda do cliente segue aberta
+  // só com a bebida (e o que for lançado depois).
+  pagarPrograma({ comanda_id, item_ids, recebimentos, sem_taxa }) {
+    this._exigeLogin();
+    this._exigeProgramaAntes();
+    const c = this._comandaAberta(comanda_id);
+    if (c.origem_id) throw new Error('Comanda inválida.');
+    let pagaId;
+    this.db.tx(() => {
+      const itens = this._itensPrograma(c.id, item_ids);
+      const ids = itens.map((i) => i.id);
+      const marcas = ids.map(() => '?').join(',');
+      pagaId = this.db.run('INSERT INTO comandas (caixa_id, numero, cliente, aberta_em, usuario_id, origem_id) VALUES (?,?,?,?,?,?)', [
+        c.caixa_id, c.numero, c.cliente, agora(), this.usuario.id, c.id,
+      ]);
+      this.db.run(`UPDATE itens SET comanda_id = ? WHERE id IN (${marcas})`, [pagaId, ...ids]);
+      this.db.run(`UPDATE menina_lanc SET comanda_id = ? WHERE item_id IN (${marcas})`, [pagaId, ...ids]);
+      this.fecharComanda({ comanda_id: pagaId, recebimentos, sem_taxa });
+      const paga = this.comanda(pagaId);
+      this._audit('pagar_programa', 'comanda', c.id, {
+        numero: c.numero, comanda_paga: pagaId,
+        itens: itens.map((i) => ({ id: i.id, descricao: i.descricao, total: i.total })),
+        quarto: paga.quarto, pg: paga.pg, taxa: paga.taxa, total: paga.total,
+      });
+    });
+    return { ...this.comanda(c.id), pago: this.comanda(pagaId) };
   }
 
   _comandaAberta(id) {
@@ -1216,6 +1296,12 @@ class Api {
       if (vQuarto || vPg) {
         const orig = this.db.get('SELECT * FROM comandas WHERE id = ?', [i.comanda_id]);
         let alvo = orig.status === 'aberta' ? orig : null;
+        // Programa pago antes: o tempo a mais vai para a comanda do cliente, se ela ainda estiver aberta.
+        if (!alvo && orig.origem_id) {
+          const pai = this.db.get("SELECT * FROM comandas WHERE id = ? AND status = 'aberta'", [orig.origem_id]);
+          if (pai) alvo = pai;
+        }
+        const novaComanda = !alvo;
         if (!alvo) {
           let num = `${orig.numero}-T`;
           for (let k = 2; this.db.get("SELECT id FROM comandas WHERE caixa_id = ? AND numero = ? AND status = 'aberta'", [this._caixaAbertoId(), num]); k++) num = `${orig.numero}-T${k}`;
@@ -1224,7 +1310,7 @@ class Api {
         const ultimo = this.db.get('SELECT COALESCE(MAX(id), 0) id FROM itens').id;
         this.lancarPGQuarto({ comanda_id: alvo.id, menina_id: i.menina_id, quarto: i.quarto_ident, tipo: i.quarto_tipo || 'quarto', valor_pg: vPg, valor_quarto: vQuarto, tempo_min: 0 });
         this.db.run('UPDATE itens SET descricao = descricao || ? WHERE id > ? AND comanda_id = ?', [` · mais ${n} min`, ultimo, alvo.id]);
-        comandaLancada = { id: alvo.id, numero: alvo.numero, nova: alvo.id !== orig.id };
+        comandaLancada = { id: alvo.id, numero: alvo.numero, nova: novaComanda };
       }
       this._audit('prorrogar_tempo', 'item', i.id, { descricao: i.descricao, minutos: n, valor_quarto: vQuarto, valor_pg: vPg, comanda: comandaLancada && comandaLancada.numero });
     });
@@ -1278,7 +1364,8 @@ class Api {
     this._exigeLogin();
     this._comandaAberta(comanda_id);
     const c = this.comanda(comanda_id);
-    if (c.subtotal <= 0) throw new Error('A comanda está vazia. Cancele-a em vez de fechar.');
+    // Se o programa já foi pago antes e o cliente não bebeu nada, a comanda fecha sem receber mais nada.
+    if (c.subtotal <= 0 && !(c.pagos_antes && c.pagos_antes.length)) throw new Error('A comanda está vazia. Cancele-a em vez de fechar.');
     const pcs = this._percentuais();
     const ativas = this.formasAtivas();
     const taxa = sem_taxa ? 0 : c.taxa;
@@ -1335,7 +1422,9 @@ class Api {
       this.db.run('UPDATE itens SET cancelado = 1 WHERE comanda_id = ?', [comanda_id]);
       this.db.run('UPDATE menina_lanc SET cancelado = 1 WHERE comanda_id = ?', [comanda_id]);
       this.db.run("UPDATE comandas SET status = 'cancelada', fechada_em = ? WHERE id = ?", [agora(), comanda_id]);
-      this._audit('cancelar_comanda', 'comanda', comanda_id, null, m);
+      const pagos = this.db.all("SELECT id FROM comandas WHERE origem_id = ? AND status = 'fechada'", [comanda_id]).map((r) => r.id);
+      // O programa pago antes continua pago (o dinheiro já entrou); só a parte em aberto é cancelada.
+      this._audit('cancelar_comanda', 'comanda', comanda_id, pagos.length ? { programa_pago_antes: pagos } : null, m);
     });
     return this.comanda(comanda_id);
   }
@@ -1674,7 +1763,8 @@ class Api {
       "SELECT COALESCE(SUM(valor),0) v FROM movimentos WHERE tipo = 'repasse' AND cancelado = 0 AND criado_em >= ? AND criado_em < ?",
       p
     ).v;
-    const comandas = this.db.get(`SELECT COUNT(*) n FROM comandas c WHERE ${filtro}`, p).n;
+    // O programa pago antes não conta como outra comanda.
+    const comandas = this.db.get(`SELECT COUNT(*) n FROM comandas c WHERE ${filtro} AND c.origem_id IS NULL`, p).n;
     const retiradas = this.db.all(
       `SELECT m.categoria, COUNT(*) qtd, SUM(m.valor) total FROM movimentos m
        WHERE m.tipo = 'retirada' AND m.cancelado = 0 AND m.criado_em >= ? AND m.criado_em < ? GROUP BY m.categoria ORDER BY total DESC`,

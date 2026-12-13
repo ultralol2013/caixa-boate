@@ -68,7 +68,9 @@ const COLUNAS = {
   // oculto = 1: usuário de manutenção (suporte), que não aparece na tela de Usuários.
   usuarios: { oculto: 'INTEGER NOT NULL DEFAULT 0' },
   // Taxa de serviço (porcentagem cobrada do cliente), guardada no fechamento da comanda.
-  comandas: { taxa_modo: 'TEXT', taxa_perc: 'REAL', taxa_valor: 'INTEGER NOT NULL DEFAULT 0' },
+  // origem_id: comanda do "programa pago antes" (PG + quarto/saída pagos na hora). Aponta para a comanda do
+  // cliente, que segue aberta só com a bebida.
+  comandas: { taxa_modo: 'TEXT', taxa_perc: 'REAL', taxa_valor: 'INTEGER NOT NULL DEFAULT 0', origem_id: 'INTEGER' },
 };
 
 class Database {

@@ -618,7 +618,7 @@ async function telaComandas() {
     </div>
     <div class="comandas">${
       lista.length
-        ? lista.map((c) => `<button class="comanda-card" data-id="${c.id}"><div class="n">${esc(c.numero)}</div><div class="rotulo">${esc(c.cliente || '')}</div><div>${brl(c.subtotal)}</div></button>`).join('')
+        ? lista.map((c) => `<button class="comanda-card" data-id="${c.id}"><div class="n">${esc(c.numero)}</div><div class="rotulo">${esc(c.cliente || '')}</div><div>${brl(c.subtotal)}</div>${c.pago_antes ? `<div class="rotulo">programa pago: ${brl(c.pago_antes)}</div>` : ''}</button>`).join('')
         : '<p class="rotulo">Nenhuma comanda aberta.</p>'
     }</div>`;
   const campo = $(leitor ? '[name=codigo]' : '[name=numero]');
@@ -770,12 +770,23 @@ async function telaComanda(id) {
         ${tabelaItens(c, aberta)}
         ${c.recebimentos.length ? `<h3 style="margin-top:12px">Recebido</h3><table>${c.recebimentos
           .map((r) => `<tr><td>${CATS[r.categoria]}</td><td>${FORMAS[r.forma]}</td><td class="d">${brl(r.valor)}</td></tr>`).join('')}</table>` : ''}
-        ${aberta ? '<button class="btn primario grande" id="pagar" style="width:100%;margin-top:14px">Fechar e receber</button>' : ''}
+        ${(c.pagos_antes || []).length ? `<h3 style="margin-top:12px">Programa pago antes</h3><table>${c.pagos_antes.map((p) => `
+          <tr><td>${p.itens.filter((i) => !i.cancelado).map((i) => esc(i.descricao)).join('<br>')}<br><span class="rotulo">${hora(p.fechada_em)} · ${p.recebimentos.map((r) => `${FORMAS[r.forma]} ${brl(r.valor)}`).join(' + ')}</span></td>
+            <td class="d">${brl(p.total)}</td><td class="d"><button class="btn peq" data-imp-prog="${p.id}">Imprimir</button></td></tr>`).join('')}
+          <tr><td><b>Já pago</b></td><td class="d"><b>${brl(c.pago_antes)}</b></td><td></td></tr></table>
+          <p class="rotulo">Já recebido. Não entra de novo no fechamento desta comanda.</p>` : ''}
+        ${aberta && estado.config.programa_antes !== '0' && c.pg + c.quarto > 0 ? `<button class="btn grande" id="pagar-programa" style="width:100%;margin-top:14px">Pagar o programa agora (PG + quarto/saída: ${brl(c.pg + c.quarto)})</button>
+          <p class="rotulo" style="margin:4px 0 0">Opcional. Recebe agora o programa; a comanda continua aberta só com a bebida para pagar no fim.</p>` : ''}
+        ${aberta ? `<button class="btn primario grande" id="pagar" style="width:100%;margin-top:14px">${c.subtotal === 0 && (c.pagos_antes || []).length ? 'Fechar comanda (nada a receber)' : 'Fechar e receber'}</button>` : ''}
       </div>
     </div>`;
 
   $('#voltar').onclick = () => { estado.comandaId = null; telaComandas(); };
   $('#imprimir-barras').onclick = () => tenta(() => imprimirCodigosComanda([c.numero]));
+  $$('[data-imp-prog]').forEach((b) => (b.onclick = () => {
+    const p = c.pagos_antes.find((x) => x.id === Number(b.dataset.impProg));
+    if (p) tenta(() => imprimirComanda(p));
+  }));
   if (!aberta) {
     $('#imprimir').onclick = () => imprimirComanda(c);
     return;
@@ -916,19 +927,60 @@ async function telaComanda(id) {
       });
     };
   };
-  $('#pagar').onclick = () => modalPagamento(c);
+  $('#pagar').onclick = () => {
+    // O programa já foi pago antes e o cliente não bebeu: fecha sem receber nada.
+    if (c.subtotal === 0 && (c.pagos_antes || []).length) {
+      const b = $('#pagar');
+      if (!confirmaNaTela(b, 'Confirmar: fechar sem receber mais nada?')) return;
+      return tenta(async () => {
+        await api('fecharComanda', { comanda_id: id, recebimentos: [] });
+        aviso('Comanda fechada.');
+        estado.comandaId = null;
+        telaComandas();
+      });
+    }
+    modalPagamento(c);
+  };
+  const pp = $('#pagar-programa');
+  if (pp) pp.onclick = () => tenta(async () => {
+    // Com mais de uma menina na comanda, pergunta de quem é o programa que vai ser pago agora.
+    const progs = c.itens.filter((i) => !i.cancelado && (i.categoria === 'pg' || (i.categoria === 'quarto' && !i.programa_id)));
+    if (progs.length <= 1) return modalPagamento(await api('previaPrograma', { comanda_id: id }), { programa: true });
+    const m = abrirModal(`<h2>Pagar o programa agora</h2>
+      <p class="rotulo">Marque o que o cliente vai pagar agora. O PG e o quarto lançados juntos vão juntos.</p>
+      <form id="f" class="grade">${progs.map((i) => {
+        const q = i.categoria === 'pg' ? c.itens.find((x) => !x.cancelado && x.programa_id === i.id) : null;
+        return `<label class="check"><input type="checkbox" name="i${i.id}" data-item="${i.id}" checked> ${esc(i.descricao)}${q ? ' + ' + esc(q.descricao) : ''} · ${brl(i.total + (q ? q.total : 0))}</label>`;
+      }).join('')}
+      <div class="linha"><button class="btn primario">Continuar</button><button type="button" class="btn" id="cancela">Cancelar</button></div></form>`);
+    $('#cancela', m).onclick = fecharModal;
+    $('#f', m).onsubmit = (e) => {
+      e.preventDefault();
+      const ids = $$('[data-item]', m).filter((x) => x.checked).map((x) => Number(x.dataset.item));
+      if (!ids.length) return aviso('Marque pelo menos um.', 'erro');
+      tenta(async () => {
+        const prev = await api('previaPrograma', { comanda_id: id, item_ids: ids });
+        fecharModal();
+        modalPagamento(prev, { programa: true });
+      });
+    };
+  });
 }
 
 // Recebimento: BAR e QUARTO são pagos e registrados separadamente.
 // A taxa de serviço (quando a dona ligou) vem num bloco próprio; o cliente pode recusar a taxa.
-function modalPagamento(c) {
+// opcoes.programa: recebe só o programa (PG + quarto/saída) agora; a comanda continua aberta com a bebida.
+function modalPagamento(c, opcoes = {}) {
+  const programa = !!opcoes.programa;
   const linhas = [];
   let semTaxa = false;
   const valorCat = (cat) => (cat === 'taxa' ? (semTaxa ? 0 : c.taxa) : c[cat]);
   const cats = () => [...CAT_LISTA, 'taxa'].filter((cat) => valorCat(cat) > 0);
   for (const cat of cats()) linhas.push({ categoria: cat, forma: 'dinheiro', valor: valorCat(cat) });
   if (!linhas.length) return aviso('A comanda está vazia.', 'erro');
-  const el = abrirModal(`<h2>Receber comanda ${esc(c.numero)}</h2><p class="rotulo">O cartão é passado na maquininha. Aqui só registramos o valor e a forma.</p><div id="pg"></div>`);
+  const el = abrirModal(`<h2>${programa ? `Pagar o programa · comanda ${esc(c.numero)}` : `Receber comanda ${esc(c.numero)}`}</h2>
+    ${programa ? `<p class="rotulo">${c.itens.map((i) => esc(i.descricao)).join(' · ')}<br>A bebida continua na comanda para pagar no fechamento.</p>` : ''}
+    <p class="rotulo">O cartão é passado na maquininha. Aqui só registramos o valor e a forma.</p><div id="pg"></div>`);
 
   const desenha = () => {
     const blocos = cats().map((cat) => {
@@ -948,7 +1000,7 @@ function modalPagamento(c) {
     const ok = blocos.every((b) => b.falta === 0);
     $('#pg', el).innerHTML = `${blocos.map((b) => b.html).join('')}
       ${c.taxa > 0 ? `<label class="check"><input type="checkbox" id="sem-taxa" ${semTaxa ? 'checked' : ''}> Cliente não quis pagar a taxa de serviço (${brl(c.taxa)})</label>` : ''}
-      <div class="linha entre" style="margin-top:8px"><span class="rotulo">Total da comanda</span><span class="num">${brl(c.subtotal + valorCat('taxa'))}</span></div>
+      <div class="linha entre" style="margin-top:8px"><span class="rotulo">${programa ? 'Total do programa' : 'Total da comanda'}</span><span class="num">${brl(c.subtotal + valorCat('taxa'))}</span></div>
       <label class="check"><input type="checkbox" id="imp"> Imprimir comprovante</label>
       <div class="linha"><button class="btn primario grande" id="confirma" ${ok ? '' : 'disabled'}>Confirmar recebimento</button><button class="btn" id="cancela">Cancelar</button></div>`;
 
@@ -974,7 +1026,16 @@ function modalPagamento(c) {
     $('#cancela', el).onclick = fecharModal;
     $('#confirma', el).onclick = () => tenta(async () => {
       const imprimir = $('#imp', el).checked;
-      const r = await api('fecharComanda', { comanda_id: c.id, recebimentos: linhas.filter((l) => l.categoria !== 'taxa' || !semTaxa), sem_taxa: semTaxa });
+      const recebimentos = linhas.filter((l) => l.categoria !== 'taxa' || !semTaxa);
+      if (programa) {
+        const r = await api('pagarPrograma', { comanda_id: c.id, item_ids: c.item_ids, recebimentos, sem_taxa: semTaxa });
+        fecharModal();
+        aviso('Programa pago. A comanda continua aberta com a bebida.');
+        if (imprimir) await imprimirComanda(r.pago);
+        telaComanda(c.id);
+        return;
+      }
+      const r = await api('fecharComanda', { comanda_id: c.id, recebimentos, sem_taxa: semTaxa });
       fecharModal();
       aviso('Comanda fechada.');
       if (imprimir) await imprimirComanda(r);
@@ -1121,7 +1182,7 @@ async function telaConferenciaCaixa(id) {
     <div class="cartao" style="margin-top:14px"><h2>Retiradas, suprimentos e pagamentos</h2>${tabelaMovimentos(cx.movimentos, true)}</div>
     <div class="cartao" style="margin-top:14px"><h2>Comandas</h2><table>
       <tr><th>Nº</th><th>Fechada</th><th>Situação</th><th>Recebimentos</th><th class="d">Total</th></tr>
-      ${comandas.map((c) => `<tr><td>${esc(c.numero)}</td><td>${hora(c.fechada_em)}</td><td>${c.status}</td>
+      ${comandas.map((c) => `<tr><td>${esc(c.numero)}</td><td>${hora(c.fechada_em)}</td><td>${c.origem_id ? 'programa pago antes' : c.status}</td>
         <td>${c.recebimentos.map((r) => `${CATS[r.categoria]} ${FORMAS[r.forma]} ${brl(r.valor)} <button class="btn peq" data-corr-rec="${r.id}" data-forma="${r.forma}">Corrigir forma</button>`).join('<br>')}</td>
         <td class="d">${brl(c.total)}</td></tr>`).join('')}
     </table></div>`;
@@ -1262,13 +1323,15 @@ function imprimirCodigosComanda(numeros) {
 }
 function imprimirComanda(c) {
   return imprimirHtml(`${cabecalhoImpressao()}
-    <div>Comanda ${esc(c.numero)} ${c.cliente ? '· ' + esc(c.cliente) : ''}<br>${dataHora(c.fechada_em || c.aberta_em)}</div><hr>
+    <div>Comanda ${esc(c.numero)} ${c.cliente ? '· ' + esc(c.cliente) : ''}<br>${dataHora(c.fechada_em || c.aberta_em)}</div>
+    ${c.origem_id ? '<div class="c"><b>PROGRAMA PAGO ANTES</b></div>' : ''}<hr>
     <table>${c.itens.filter((i) => !i.cancelado).map((i) => `<tr><td>${i.qtd}x ${esc(i.descricao)}</td><td class="d">${brl(i.total)}</td></tr>`).join('')}</table><hr>
     <table><tr><td>BAR</td><td class="d">${brl(c.bar)}</td></tr><tr><td>QUARTO/SAÍDA</td><td class="d">${brl(c.quarto)}</td></tr>
     ${c.pg ? `<tr><td>PG</td><td class="d">${brl(c.pg)}</td></tr>` : ''}
     ${c.taxa ? `<tr><td>${nomeTaxa(c)}</td><td class="d">${brl(c.taxa)}</td></tr>` : ''}
     <tr><td><b>TOTAL</b></td><td class="d"><b>${brl(c.total)}</b></td></tr></table><hr>
     <table>${c.recebimentos.map((r) => `<tr><td>${FORMAS[r.forma]}</td><td class="d">${brl(r.valor)}</td></tr>`).join('')}</table><hr>
+    ${c.pago_antes ? `<div>Programa já pago antes: ${brl(c.pago_antes)} (não incluído acima)</div><hr>` : ''}
     <div class="c">Obrigado pela preferência!</div>`);
 }
 // Relatório final do fechamento. A parte da dona só existe quando os dados vieram com "dona".
@@ -1864,6 +1927,7 @@ async function telaConfig() {
         <label>Valor sugerido do quarto (pode mudar na hora; vazio para não sugerir)<input name="quarto_valor_padrao" value="${Number(c.quarto_valor_padrao) ? emReais(c.quarto_valor_padrao) : ''}"></label>
         <label>Tempos para escolher no lançamento (minutos, separados por vírgula)<input name="tempo_opcoes" value="${esc(c.tempo_opcoes)}" placeholder="30, 60"></label>
         <label>Avisar quantos minutos antes de acabar<input name="tempo_aviso_min" type="number" min="1" max="60" value="${esc(c.tempo_aviso_min)}"></label>
+        <label class="check"><input type="checkbox" name="programa_antes" ${c.programa_antes !== '0' ? 'checked' : ''}> Permitir pagar o programa antes (PG + quarto/saída na hora; a bebida fica para o fechamento)</label>
       </div>
       <div class="cartao grade">
         <h2>Impressora</h2>
