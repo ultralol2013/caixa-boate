@@ -9,7 +9,7 @@ const CAT_LISTA = ['bar', 'quarto', 'pg'];
 const nomeTaxa = (c) => `Taxa de serviço (${String(c.taxa_perc).replace('.', ',')}%)`;
 const STATUS_DIF = { correto: 'Caixa correto', sobra: 'Sobra', falta: 'Falta' };
 
-const estado = { usuario: null, config: {}, tela: 'comandas', comandaId: null, caixaId: null, meninaId: null, meninaCaixa: null, modoComanda: 'digitar' };
+const estado = { usuario: null, config: {}, tela: 'comandas', comandaId: null, caixaId: null, meninaId: null, meninaCaixa: null, historicoId: null, modoComanda: 'digitar' };
 const ehDona = () => estado.usuario && estado.usuario.perfil === 'admin';
 const pixAtivo = () => estado.config.pix_ativo === '1';
 // Formas de pagamento que aparecem nas telas (Pix só quando ligado nas Configurações).
@@ -384,6 +384,7 @@ function ir(tela) {
   estado.caixaId = null;
   estado.meninaId = null;
   estado.meninaCaixa = null;
+  estado.historicoId = null;
   render();
 }
 
@@ -1376,9 +1377,9 @@ async function imprimirFechamento(cx) {
 
 // ---------- meninas ----------
 // ---------- painel das meninas: endereço, QR e diagnóstico ----------
-const TIPO_END = { principal: 'rede da casa', rede: 'rede local', outro: 'outra rede', virtual: 'virtual/VPN (não use)', sem_rede: 'sem conexão' };
+const TIPO_END = { principal: 'rede da casa', rede: 'rede local', outro: 'outra rede', remoto: 'acesso de casa (Tailscale)', virtual: 'virtual/VPN (não use)', sem_rede: 'sem conexão' };
 function cartaoPainel(painel, semSenha) {
-  const usaveis = (painel.enderecos || []).filter((e) => e.qr);
+  const usaveis = (painel.enderecos || []).filter((e) => e.qr && e.tipo !== 'remoto');
   const e0 = usaveis[0];
   return `<div class="cartao linha" style="margin-bottom:14px;align-items:flex-start;flex-wrap:nowrap">
       ${e0 ? `<img id="painel-qr" src="${e0.qr}" alt="QR Code do painel" style="width:150px;height:150px;background:#fff;border-radius:8px;padding:6px">` : ''}
@@ -1395,7 +1396,7 @@ function cartaoPainel(painel, semSenha) {
     </div>`;
 }
 function ligarCartaoPainel(painel) {
-  const usaveis = (painel.enderecos || []).filter((e) => e.qr);
+  const usaveis = (painel.enderecos || []).filter((e) => e.qr && e.tipo !== 'remoto');
   $$('[data-end]').forEach((b) => (b.onclick = () => {
     const e = usaveis[Number(b.dataset.end)];
     $('#painel-qr').src = e.qr;
@@ -1407,7 +1408,8 @@ function ligarCartaoPainel(painel) {
 // ---------- painel COMPLETO no celular (dona e gerente): QR + endereço /sistema ----------
 function cartaoPainelSistema(painel) {
   if (!painel || painel.oculto) return '';  // não aparece dentro do próprio painel do celular
-  const usaveis = (painel.enderecos || []).filter((e) => e.qr);
+  const usaveis = (painel.enderecos || []).filter((e) => e.qr && e.tipo !== 'remoto');
+  const remotos = (painel.enderecos || []).filter((e) => e.tipo === 'remoto');
   const e0 = usaveis[0];
   return `<div class="cartao linha" style="margin-bottom:14px;align-items:flex-start;flex-wrap:nowrap;gap:16px">
       ${e0 ? `<img id="sis-qr" src="${e0.qr}" alt="QR Code do painel no celular" style="width:160px;height:160px;background:#fff;border-radius:8px;padding:6px">` : ''}
@@ -1420,12 +1422,45 @@ function cartaoPainelSistema(painel) {
              ${usaveis.length > 1 ? `<div class="rotulo">Se não abrir, toque em outro endereço para trocar o QR Code:
                ${usaveis.map((e, i) => `<button class="btn peq" data-sisend="${i}">${esc(e.ip)} · ${esc(e.nome)}</button>`).join(' ')}</div>` : ''}`
           : `<div class="rotulo">${painel.erro ? esc(painel.erro) : painel.ativo === false ? 'O painel está desligado. Ligue em Configurações (“Painel no celular”).' : 'Este computador não está conectado a nenhuma rede.'}</div>`}
+        <div class="cartao" style="margin-top:6px;padding:10px 12px">
+          <div class="linha entre"><b>🏠 Acessar de casa (fora da boate)</b><button class="btn peq" id="sis-casa">Como configurar</button></div>
+          ${painel.ativo && remotos.length
+            ? `<div style="margin-top:4px">Com o Tailscale ligado no computador ou celular de casa, abra no navegador:</div>
+               ${remotos.map((e) => `<div class="num" style="font-size:18px;user-select:all">${esc(e.url)}</div>`).join('')}`
+            : '<div class="rotulo" style="margin-top:4px">Ainda não configurado. Precisa instalar o Tailscale (gratuito) neste computador e no aparelho de casa.</div>'}
+        </div>
       </div>
     </div>`;
 }
+
+// Passo a passo do acesso de casa pelo Tailscale (rede privada criptografada; não abre porta no roteador).
+function modalAcessoDeCasa(painel) {
+  const remotos = ((painel && painel.enderecos) || []).filter((e) => e.tipo === 'remoto');
+  const el = abrirModal(`<h2>Acessar o sistema de casa</h2>
+    <p>Você usa <b>o mesmo sistema da boate</b>, ao vivo, pelo navegador de casa. Não precisa instalar o Caixa Boate em casa (seria outra cópia, com dados separados).</p>
+    <p class="rotulo">Funciona pelo <b>Tailscale</b>, um aplicativo gratuito que cria uma ligação privada e criptografada entre os seus aparelhos. Ninguém de fora consegue entrar, e não precisa mexer no roteador.</p>
+    <h3>Uma vez só, aqui no computador da boate</h3>
+    <ol style="margin:4px 0 0 18px;padding:0">
+      <li>Baixe e instale o Tailscale: <b>tailscale.com/download</b>.</li>
+      <li>Abra o Tailscale e entre com uma conta (Google ou Microsoft) <b>da dona</b>. Use sempre essa mesma conta.</li>
+      <li>Aqui no sistema, em Meninas, clique em <b>Não abre no celular?</b> e depois em <b>Liberar no firewall</b> (o Windows pede permissão: clique em Sim).</li>
+      <li>Deixe este computador <b>ligado</b> e com o Caixa Boate aberto. Desligue a suspensão automática do Windows.</li>
+    </ol>
+    <h3 style="margin-top:10px">No computador ou celular de casa</h3>
+    <ol style="margin:4px 0 0 18px;padding:0">
+      <li>Instale o Tailscale (no celular, pela loja de aplicativos) e entre com <b>a mesma conta</b>.</li>
+      <li>Abra o navegador e digite ${remotos.length ? remotos.map((e) => `<b style="user-select:all">${esc(e.url)}</b>`).join(' ou ') : 'o endereço que vai aparecer nesta tela (começa com <b>http://100.</b>) depois do passo 2 lá de cima'}.</li>
+      <li>Entre com o seu usuário e senha de dona, os mesmos daqui.</li>
+    </ol>
+    <p class="rotulo" style="margin-top:10px">Dica: salve o endereço nos favoritos. Se não abrir, confira se o Tailscale está ligado (“Connected”) nos dois aparelhos e se este computador está ligado.</p>
+    <div class="linha" style="margin-top:10px"><button class="btn" id="fechar">Fechar</button></div>`);
+  $('#fechar', el).onclick = fecharModal;
+}
 function ligarCartaoPainelSistema(painel) {
   if (!painel || painel.oculto) return;
-  const usaveis = (painel.enderecos || []).filter((e) => e.qr);
+  const casa = $('#sis-casa');
+  if (casa) casa.onclick = () => modalAcessoDeCasa(painel);
+  const usaveis = (painel.enderecos || []).filter((e) => e.qr && e.tipo !== 'remoto');
   $$('[data-sisend]').forEach((b) => (b.onclick = () => {
     const e = usaveis[Number(b.dataset.sisend)];
     const img = $('#sis-qr'); const url = $('#sis-url');
@@ -1474,7 +1509,12 @@ async function modalDiagnosticoPainel() {
           : liberado
             ? 'A porta do painel está liberada para a rede local.'
             : 'O painel ainda não tem liberação própria. Se o celular não abrir, clique em "Liberar no firewall".');
-      html += `<div class="linha" style="margin:8px 0"><button class="btn primario" id="liberar">Liberar no firewall</button><span class="rotulo">O Windows vai pedir permissão de administrador: clique em Sim. Libera só a porta ${d.porta}, só para aparelhos da rede local.</span></div>`;
+      const remoto = d.testes.find((t) => t.tipo === 'remoto');
+      if (remoto) html += item(d.remoto_liberado ? true : false, 'Acesso de casa (Tailscale)',
+        d.remoto_liberado
+          ? `Liberado. De casa, com o Tailscale ligado, abra <b>${esc(remoto.url)}/sistema</b>.`
+          : 'O Tailscale está instalado, mas o firewall ainda não aceita o acesso de casa. Clique em "Liberar no firewall".');
+      html += `<div class="linha" style="margin:8px 0"><button class="btn primario" id="liberar">Liberar no firewall</button><span class="rotulo">O Windows vai pedir permissão de administrador: clique em Sim. Libera só a porta ${d.porta}, só para aparelhos da rede local e do Tailscale da casa.</span></div>`;
     }
   }
   html += item(null, 'Se ainda não abrir: o roteador e o celular',
@@ -1501,13 +1541,14 @@ async function modalDiagnosticoPainel() {
 }
 
 async function telaMeninas() {
+  if (estado.historicoId) return telaHistoricoMenina(estado.historicoId);
   if (estado.meninaId) return telaExtratoMenina(estado.meninaId, estado.meninaCaixa);
   const [lista, pendentes, painel] = await Promise.all([api('resumoMeninas'), api('listarFilipetas', { status: 'pendente' }), window.caixa.painelInfo()]);
   const caixaRef = lista[0] && lista[0].caixa_id;
   const semSenha = lista.filter((m) => m.ativo && !m.tem_senha).length;
   $('#tela').innerHTML = `
     <div class="linha entre"><h1>Meninas</h1>
-      <div class="linha"><button class="btn" id="pagar">Pagar menina</button><button class="btn primario" id="nova">+ Cadastrar</button></div></div>
+      <div class="linha"><button class="btn" id="removidas">Removidas</button><button class="btn" id="pagar">Pagar menina</button><button class="btn primario" id="nova">+ Cadastrar</button></div></div>
     ${cartaoPainel(painel, semSenha)}
     ${pendentes.length ? `<div class="cartao" style="margin-bottom:14px"><h2>Filipetas pendentes de entrega</h2><table>
       <tr><th>Expediente</th><th>Menina</th><th class="d">Total</th><th>Impressa</th><th></th></tr>
@@ -1518,10 +1559,10 @@ async function telaMeninas() {
     <div class="cartao"><h2>Cadastro ${caixaRef ? `<span class="rotulo">· valores do expediente #${caixaRef}</span>` : ''}</h2><table>
       <tr><th>Código</th><th>Nome</th><th>CPF</th><th>Painel</th><th class="d">PG (noite)</th><th class="d">Comissões (noite)</th><th class="d">Saldo a receber</th><th>Filipeta</th><th>Situação</th><th></th></tr>
       ${lista.map((m) => `<tr><td>${esc(m.codigo)}</td><td>${esc(m.nome)}</td><td>${esc(m.cpf || '')}</td><td>${m.tem_senha ? '<span class="etiqueta ok">com acesso</span>' : '<span class="etiqueta">sem senha</span>'}</td>
-        <td class="d">${brl(m.noite.pg)}</td><td class="d">${brl(m.noite.comissao)}</td><td class="d"><b>${brl(m.geral.saldo)}</b></td>
+        <td class="d">${brl(m.noite.pg)}</td><td class="d">${brl(m.noite.comissao)}</td><td class="d"><b class="${m.geral.saldo < 0 ? 'negativo' : ''}">${m.geral.saldo < 0 ? 'deve ' + brl(-m.geral.saldo) : brl(m.geral.saldo)}</b></td>
         <td>${m.filipeta ? (m.filipeta.status === 'entregue' ? '<span class="etiqueta ok">entregue</span>' : '<span class="etiqueta alerta">pendente</span>') : '—'}</td>
         <td>${m.ativo ? '<span class="etiqueta ok">ativa</span>' : '<span class="etiqueta">inativa</span>'}</td>
-        <td class="d"><button class="btn peq" data-rel="${m.id}">Relatório</button> <button class="btn peq" data-ed="${m.id}">Editar</button> <button class="btn peq perigo" data-del="${m.id}">Remover</button></td></tr>`).join('') || '<tr><td colspan="10" class="rotulo">Nenhuma cadastrada.</td></tr>'}
+        <td class="d"><button class="btn peq" data-hist="${m.id}">Histórico</button> <button class="btn peq" data-rel="${m.id}">Noite</button> <button class="btn peq" data-acerto="${m.id}">Acertar conta</button> <button class="btn peq" data-ed="${m.id}">Editar</button> <button class="btn peq perigo" data-del="${m.id}">Remover</button></td></tr>`).join('') || '<tr><td colspan="10" class="rotulo">Nenhuma cadastrada.</td></tr>'}
     </table></div>`;
   const editar = (m = { ativo: 1 }) => {
     const el = abrirModal(`<h2>${m.id ? 'Editar' : 'Cadastrar'} menina</h2>
@@ -1542,6 +1583,9 @@ async function telaMeninas() {
   ligarCartaoPainel(painel);
   $$('[data-ed]').forEach((b) => (b.onclick = () => editar(lista.find((m) => m.id === Number(b.dataset.ed)))));
   $$('[data-del]').forEach((b) => (b.onclick = () => removerMenina(lista.find((m) => m.id === Number(b.dataset.del)))));
+  $$('[data-acerto]').forEach((b) => (b.onclick = () => modalAcertarConta(lista.find((m) => m.id === Number(b.dataset.acerto)), telaMeninas)));
+  $$('[data-hist]').forEach((b) => (b.onclick = () => { estado.historicoId = Number(b.dataset.hist); telaMeninas(); }));
+  $('#removidas').onclick = modalMeninasRemovidas;
   $$('[data-rel]').forEach((b) => (b.onclick = () => { estado.meninaId = Number(b.dataset.rel); estado.meninaCaixa = caixaRef; telaMeninas(); }));
   $$('[data-fil]').forEach((b) => (b.onclick = () => {
     const [mid, cid] = b.dataset.fil.split(':').map(Number);
@@ -1551,23 +1595,188 @@ async function telaMeninas() {
   }));
 }
 
-// Remover menina: pede confirmação. O histórico (comandas, relatórios, filipetas, auditoria) continua guardado.
+// Remover menina: pede confirmação e só arquiva. O cadastro e todo o histórico continuam guardados e ela
+// pode ser restaurada em "Removidas". Para só zerar o valor a receber, o caminho é "Acertar conta".
 function removerMenina(m) {
   if (!m) return;
-  const el = abrirModal(`<h2>Remover ${esc(m.nome)}?</h2>
+  const saldo = m.geral ? m.geral.saldo : 0;
+  const el = abrirModal(`<h2>Remover ${esc(m.nome)} da lista?</h2>
     <div class="grade">
-      <p>Ela sai da lista de meninas, das comandas e perde o acesso ao painel do celular.</p>
-      <p class="rotulo">Os relatórios, comandas antigas, filipetas e a auditoria continuam com o nome dela. Não dá para remover quem ainda tem saldo a receber ou está em quarto/saída. Se ela só vai ficar um tempo fora, use Editar e desmarque "Ativa".</p>
-      ${m.geral && m.geral.saldo > 0 ? `<p class="etiqueta alerta">Saldo a receber: ${brl(m.geral.saldo)}. Pague antes de remover.</p>` : ''}
-      <div class="linha"><button class="btn perigo" id="confirma">Sim, remover</button><button type="button" class="btn" id="cancela">Cancelar</button></div>
+      <p><b>Quer só zerar o valor a receber dela?</b> Então não remova: use <b>Acertar conta</b>.</p>
+      <button type="button" class="btn" id="ir-acerto">Ir para Acertar conta</button>
+      <p>Remover tira ela da lista de meninas e das comandas e bloqueia o acesso ao painel do celular. <b>Nada é apagado</b>: o cadastro, o histórico, as comandas antigas e as filipetas ficam guardados, e dá para trazer ela de volta em <b>Removidas</b>.</p>
+      <p class="rotulo">Se ela só vai ficar um tempo fora, use Editar e desmarque "Ativa".</p>
+      ${saldo > 0 ? `<p class="etiqueta alerta">Ela ainda tem ${brl(saldo)} a receber. Pague ou acerte a conta antes de remover.</p>` : ''}
+      ${saldo < 0 ? `<p class="etiqueta alerta">Ela ainda deve ${brl(-saldo)} à casa. Acerte a conta antes de remover.</p>` : ''}
+      <label>Para confirmar, digite REMOVER<input id="conf-txt" autocomplete="off"></label>
+      <label>Motivo (opcional)<input id="motivo"></label>
+      <div class="linha"><button class="btn perigo" id="confirma" ${saldo ? 'disabled' : ''}>Sim, remover da lista</button><button type="button" class="btn" id="cancela">Cancelar</button></div>
     </div>`);
   $('#cancela', el).onclick = fecharModal;
+  $('#ir-acerto', el).onclick = () => { fecharModal(); modalAcertarConta(m, telaMeninas); };
   $('#confirma', el).onclick = () => tenta(async () => {
-    await api('excluirMenina', { id: m.id });
+    if ($('#conf-txt', el).value.trim().toUpperCase() !== 'REMOVER') throw new Error('Digite REMOVER para confirmar.');
+    await api('excluirMenina', { id: m.id, motivo: $('#motivo', el).value });
     fecharModal();
-    aviso(`${m.nome} foi removida.`);
+    aviso(`${m.nome} saiu da lista. O histórico continua em "Removidas".`);
     telaMeninas();
   });
+}
+
+// Acertar conta: lançar dívida/consumo (gerente ou dona), crédito e zerar saldo (só a dona). Não mexe na gaveta
+// e não apaga nada: tudo aparece no histórico dela e pode ser desfeito pela dona.
+async function modalAcertarConta(m, depois) {
+  if (!m) return;
+  const saldo = (m.geral || { saldo: 0 }).saldo;
+  const dona = ehDona();
+  const el = abrirModal(`<h2>Acertar conta de ${esc(m.nome)}</h2>
+    <p>Saldo agora: <b class="${saldo < 0 ? 'negativo' : ''}">${saldo < 0 ? 'ela deve ' + brl(-saldo) + ' à casa' : brl(saldo) + ' a receber'}</b></p>
+    <p class="rotulo">Nada aqui apaga a menina nem tira dinheiro da gaveta. Tudo fica no histórico dela. Para pagar em dinheiro, use "Pagar menina".</p>
+    <form id="f-div" class="cartao grade" style="margin-top:10px">
+      <h3 style="margin:0">Lançar dívida / consumo não pago</h3>
+      <p class="rotulo">Desconta do que ela tem a receber. Se passar, ela fica devendo e o valor sai das próximas noites.</p>
+      <label>O que ela está devendo<input name="descricao" placeholder="Ex.: 2 cervejas que ela consumiu, vale…" required></label>
+      <label>Valor<input name="valor" placeholder="0,00" required></label>
+      <div class="linha"><button class="btn primario">Lançar dívida</button></div>
+    </form>
+    ${dona ? `<form id="f-zerar" class="cartao grade" style="margin-top:10px">
+      <h3 style="margin:0">Zerar saldo</h3>
+      <p class="rotulo">${saldo > 0 ? `Tira os ${brl(saldo)} a receber (ex.: já foi pago por fora, valor lançado errado).` : saldo < 0 ? `Perdoa a dívida de ${brl(-saldo)}.` : 'O saldo já está zerado.'} Dá para desfazer no histórico.</p>
+      <label>Motivo<input name="motivo" placeholder="Ex.: pago por fora em 10/12" required ${saldo ? '' : 'disabled'}></label>
+      <div class="linha"><button class="btn perigo" ${saldo ? '' : 'disabled'}>Zerar saldo</button></div>
+    </form>
+    <form id="f-cred" class="cartao grade" style="margin-top:10px">
+      <h3 style="margin:0">Lançar crédito a favor dela</h3>
+      <label>Descrição<input name="descricao" placeholder="Ex.: programa que ficou de fora" required></label>
+      <label>Valor<input name="valor" placeholder="0,00" required></label>
+      <div class="linha"><button class="btn">Lançar crédito</button></div>
+    </form>` : '<p class="rotulo" style="margin-top:10px">Zerar o saldo ou lançar crédito: somente a dona.</p>'}
+    <div class="linha" style="margin-top:10px"><button type="button" class="btn" id="cancela">Fechar</button></div>`);
+  $('#cancela', el).onclick = fecharModal;
+  const pronto = (msg) => { fecharModal(); aviso(msg); if (depois) depois(); };
+  $('#f-div', el).onsubmit = (e) => { e.preventDefault(); tenta(async () => {
+    const d = form(e.target);
+    await api('lancarDividaMenina', { menina_id: m.id, valor: paraCentavos(d.valor), descricao: d.descricao });
+    pronto('Dívida lançada.');
+  }); };
+  const z = $('#f-zerar', el);
+  if (z) z.onsubmit = (e) => { e.preventDefault(); tenta(async () => {
+    await api('acertarSaldoMenina', { menina_id: m.id, motivo: form(e.target).motivo });
+    pronto(`Saldo de ${m.nome} zerado. O cadastro e o histórico continuam.`);
+  }); };
+  const c = $('#f-cred', el);
+  if (c) c.onsubmit = (e) => { e.preventDefault(); tenta(async () => {
+    const d = form(e.target);
+    await api('lancarCreditoMenina', { menina_id: m.id, valor: paraCentavos(d.valor), descricao: d.descricao });
+    pronto('Crédito lançado.');
+  }); };
+}
+
+async function modalMeninasRemovidas() {
+  const lista = await api('listarMeninasArquivadas');
+  const el = abrirModal(`<h2>Meninas removidas</h2>
+    <p class="rotulo">Saíram da lista, mas o cadastro e o histórico estão guardados.</p>
+    <table><tr><th>Código</th><th>Nome</th><th>CPF</th><th>Removida em</th><th></th></tr>
+    ${lista.map((m) => `<tr><td>${esc(m.codigo)}</td><td>${esc(m.nome)}</td><td>${esc(m.cpf || '')}</td><td>${dataHora(m.excluida_em)}</td>
+      <td class="d"><button class="btn peq" data-h="${m.id}">Histórico</button> <button class="btn peq" data-r="${m.id}">Restaurar</button></td></tr>`).join('') || '<tr><td colspan="5" class="rotulo">Nenhuma.</td></tr>'}
+    </table>
+    <div class="linha" style="margin-top:10px"><button type="button" class="btn" id="cancela">Fechar</button></div>`);
+  $('#cancela', el).onclick = fecharModal;
+  $$('[data-h]', el).forEach((b) => (b.onclick = () => { fecharModal(); estado.historicoId = Number(b.dataset.h); telaMeninas(); }));
+  $$('[data-r]', el).forEach((b) => (b.onclick = () => tenta(async () => {
+    await api('restaurarMenina', { id: Number(b.dataset.r) });
+    fecharModal();
+    aviso('Menina de volta na lista. Se ela usa o painel do celular, cadastre uma senha nova em Editar.');
+    telaMeninas();
+  })));
+}
+
+// Histórico detalhado: o que aconteceu em cada dia, com PG, comissões, quartos, pagamentos, dívidas e acertos.
+const TIPO_HIST = { pg: 'PG (programa)', comissao: 'Comissão de bebida', quarto: 'Quarto', saida: 'Saída', pagamento: 'Pagamento a ela', divida: 'Dívida / consumo', credito: 'Crédito', acerto: 'Acerto' };
+function diaBR(d) {
+  const [a, m, dd] = d.split('-');
+  const sem = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'][new Date(Number(a), Number(m) - 1, Number(dd)).getDay()];
+  return `${dd}/${m}/${a} (${sem})`;
+}
+function saldoTxt(v) {
+  return v < 0 ? `<span class="negativo">deve ${brl(-v)}</span>` : brl(v);
+}
+async function telaHistoricoMenina(meninaId) {
+  const ini = new Date();
+  ini.setDate(ini.getDate() - 30);
+  const per = estado.historicoPeriodo || { de: hojeISO(ini), ate: hojeISO() };
+  const de = new Date(per.de + 'T00:00:00');
+  const ate = new Date(per.ate + 'T00:00:00');
+  ate.setDate(ate.getDate() + 1);
+  const h = await api('historicoMenina', { menina_id: meninaId, de: de.toISOString(), ate: ate.toISOString() });
+  const t = h.totais;
+  const dona = ehDona();
+  const valorLinha = (l) => (l.tipo === 'quarto' || l.tipo === 'saida' ? '<span class="rotulo">da casa</span>' : (l.valor < 0 ? `<span class="negativo">−${brl(-l.valor)}</span>` : brl(l.valor)));
+  $('#tela').innerHTML = `
+    <div class="linha entre">
+      <div class="linha"><button class="btn" id="voltar">← Voltar</button><h1 style="margin:0">Histórico de ${esc(h.menina.nome)}</h1>
+        <span class="rotulo">${esc(h.menina.codigo || '')}${h.menina.excluida ? ' · removida da lista' : ''}</span></div>
+      <button class="btn" id="imprimir">Imprimir resumo</button>
+    </div>
+    <form id="f-per" class="cartao linha" style="margin:14px 0">
+      <label>De<input type="date" name="de" value="${per.de}"></label>
+      <label>Até<input type="date" name="ate" value="${per.ate}"></label>
+      <button class="btn primario">Ver</button>
+    </form>
+    <div class="grade g4">
+      ${cartao(`PG (${t.qtd_pg} programa${t.qtd_pg === 1 ? '' : 's'})`, brl(t.pg), `<div class="rotulo">Cobrado do cliente: ${brl(t.pg_cliente)}</div>`)}
+      ${cartao('Comissões de bebida', brl(t.comissao))}
+      ${cartao('Quartos / saídas', `${t.quartos} / ${t.saidas}`, `<div class="rotulo">Valor da casa: ${brl(t.quarto_valor)}</div>`)}
+      ${cartao('Pago a ela no período', brl(t.pago))}
+      ${cartao('Dívidas / consumos', brl(t.dividas))}
+      ${cartao('Acertos e créditos', brl(t.acertos + t.creditos))}
+      ${cartao('Saldo antes do período', saldoTxt(h.saldo_anterior))}
+      ${cartao('Saldo hoje', saldoTxt(h.geral.saldo), '<div class="rotulo">Positivo = a casa deve a ela</div>')}
+    </div>
+    <div class="cartao" style="margin-top:14px"><h2>Resumo por dia</h2><table>
+      <tr><th>Dia</th><th class="d">PG</th><th class="d">Parte dela</th><th class="d">Comissões</th><th class="d">Quartos/saídas</th><th class="d">Dívidas</th><th class="d">Pago</th><th class="d">Acertos</th><th class="d">Saldo no fim do dia</th></tr>
+      ${h.dias.map((d) => `<tr><td><a href="#" data-dia="${d.dia}" style="color:inherit">${diaBR(d.dia)}</a></td><td class="d">${d.qtd_pg}</td><td class="d">${brl(d.pg)}</td><td class="d">${brl(d.comissao)}</td>
+        <td class="d">${d.quartos + d.saidas}</td><td class="d">${d.dividas ? brl(d.dividas) : '—'}</td><td class="d">${d.pago ? brl(d.pago) : '—'}</td>
+        <td class="d">${d.acertos + d.creditos ? brl(d.acertos + d.creditos) : '—'}</td><td class="d"><b>${saldoTxt(d.saldo_acumulado)}</b></td></tr>`).join('') || '<tr><td colspan="9" class="rotulo">Nada neste período.</td></tr>'}
+    </table></div>
+    ${h.pendentes.length ? `<div class="cartao" style="margin-top:14px"><h2>Em comanda ainda aberta (cliente ainda não pagou)</h2>
+      <p class="rotulo">Entra no saldo dela quando a comanda for fechada.</p><table>
+      <tr><th>Horário</th><th>Tipo</th><th>Descrição</th><th>Comanda</th><th class="d">Valor a receber</th></tr>
+      ${h.pendentes.map((l) => `<tr><td>${dataHora(l.criado_em)}</td><td>${TIPO_HIST[l.tipo] || l.tipo}</td><td>${esc(l.descricao)}</td><td>${esc(l.comanda_numero)}</td><td class="d">${brl(l.valor)}</td></tr>`).join('')}
+    </table></div>` : ''}
+    ${h.dias.slice().reverse().map((d) => `<div class="cartao" style="margin-top:14px" id="dia-${d.dia}"><h2>${diaBR(d.dia)}</h2><table>
+      <tr><th>Horário</th><th>Tipo</th><th>Descrição</th><th>Comanda</th><th class="d">Cobrado</th><th>Responsável</th><th class="d">Saldo dela</th><th></th></tr>
+      ${d.linhas.map((l) => `<tr ${l.cancelado ? 'style="text-decoration:line-through;opacity:.6"' : ''}><td>${hora(l.criado_em)}</td><td>${TIPO_HIST[l.tipo] || l.tipo}</td>
+        <td>${esc(l.descricao)}${l.cancelamento ? ` <span class="rotulo">(cancelado: ${esc(l.cancelamento.motivo || '')})</span>` : ''}</td><td>${esc(l.comanda_numero || '')}</td>
+        <td class="d">${l.valor_venda ? brl(l.valor_venda) : ''}</td><td>${esc(l.responsavel || '')}</td><td class="d">${valorLinha(l)}</td>
+        <td class="d">${dona && l.origem === 'ajuste' && !l.cancelado ? `<button class="btn peq" data-desfaz="${l.id}">Desfazer</button>` : ''}</td></tr>`).join('')}
+    </table></div>`).join('')}`;
+  $('#voltar').onclick = () => { estado.historicoId = null; estado.historicoPeriodo = null; telaMeninas(); };
+  $('#f-per').onsubmit = (e) => { e.preventDefault(); estado.historicoPeriodo = form(e.target); telaMeninas(); };
+  $$('[data-dia]').forEach((a) => (a.onclick = (e) => { e.preventDefault(); const x = document.getElementById('dia-' + a.dataset.dia); if (x) x.scrollIntoView(); }));
+  $$('[data-desfaz]').forEach((b) => (b.onclick = () => {
+    const el = abrirModal(`<h2>Desfazer lançamento</h2><form id="f" class="grade">
+      <label>Motivo<input name="motivo" required></label>
+      <div class="linha"><button class="btn primario">Desfazer</button><button type="button" class="btn" id="cancela">Cancelar</button></div></form>`);
+    $('#cancela', el).onclick = fecharModal;
+    $('#f', el).onsubmit = (e) => { e.preventDefault(); tenta(async () => {
+      await api('cancelarAjusteMenina', { id: Number(b.dataset.desfaz), motivo: form(e.target).motivo });
+      fecharModal();
+      aviso('Lançamento desfeito.');
+      telaMeninas();
+    }); };
+  }));
+  $('#imprimir').onclick = () => tenta(() => imprimirHtml(`${cabecalhoImpressao()}
+    <div class="c"><b>${esc(h.menina.nome)}</b>${h.menina.codigo ? ' · ' + esc(h.menina.codigo) : ''}<br>Histórico de ${per.de.split('-').reverse().join('/')} a ${per.ate.split('-').reverse().join('/')}</div><hr>
+    <table><tr><td>Saldo anterior</td><td class="d">${h.saldo_anterior < 0 ? '-' : ''}${brl(Math.abs(h.saldo_anterior))}</td></tr></table><hr>
+    ${h.dias.map((d) => `<div><b>${diaBR(d.dia)}</b></div><table>
+      ${d.qtd_pg ? `<tr><td>PG (${d.qtd_pg})</td><td class="d">${brl(d.pg)}</td></tr>` : ''}
+      ${d.comissao ? `<tr><td>Comissões</td><td class="d">${brl(d.comissao)}</td></tr>` : ''}
+      ${d.dividas ? `<tr><td>Dívidas</td><td class="d">-${brl(d.dividas)}</td></tr>` : ''}
+      ${d.pago ? `<tr><td>Pago</td><td class="d">-${brl(d.pago)}</td></tr>` : ''}
+      ${d.acertos + d.creditos ? `<tr><td>Acertos</td><td class="d">${brl(d.acertos + d.creditos)}</td></tr>` : ''}
+      <tr><td>Saldo</td><td class="d"><b>${d.saldo_acumulado < 0 ? '-' : ''}${brl(Math.abs(d.saldo_acumulado))}</b></td></tr></table>`).join('<hr>')}
+    <hr><div>Impresso em ${new Date().toLocaleString('pt-BR')}</div>`));
 }
 
 async function telaExtratoMenina(meninaId, caixaId) {
@@ -1604,6 +1813,7 @@ async function telaExtratoMenina(meninaId, caixaId) {
         ${e.lancamentos.map((l) => `<tr><td>${hora(l.criado_em)}</td><td>${l.tipo === 'pg' ? 'PG' : 'Comissão de bebida'}</td><td>${esc(l.descricao)} <span class="rotulo">· comanda ${esc(l.comanda_numero)} · op #${l.id}</span></td>
           <td>${(l.formas || '').split(',').filter(Boolean).map((x) => FORMAS[x]).join(' + ')}</td><td>${esc(l.responsavel || '')}</td><td class="d">${brl(l.valor_menina)}</td></tr>`).join('') || '<tr><td colspan="6" class="rotulo">Nenhum lançamento neste expediente.</td></tr>'}
         ${e.pagamentos.map((p) => `<tr><td>${hora(p.criado_em)}</td><td>Pagamento</td><td>${esc(p.descricao)} ${p.forma !== 'dinheiro' ? '<span class="rotulo">(outro meio)</span>' : ''}</td><td></td><td>${esc(p.responsavel || '')}</td><td class="d negativo">−${brl(p.valor)}</td></tr>`).join('')}
+        ${(e.ajustes || []).map((a) => `<tr><td>${hora(a.criado_em)}</td><td>${a.tipo === 'divida' ? 'Dívida / consumo' : a.tipo === 'credito' ? 'Crédito' : 'Acerto'}</td><td>${esc(a.descricao)}</td><td></td><td>${esc(a.responsavel || '')}</td><td class="d ${a.valor < 0 ? 'negativo' : ''}">${a.valor < 0 ? '−' : ''}${brl(Math.abs(a.valor))}</td></tr>`).join('')}
       </table>
       ${f ? `<p class="rotulo" style="margin-top:10px">Filipeta: ${f.status === 'entregue'
         ? `entregue em ${dataHora(f.entregue_em)} por ${esc(f.entregue_por_nome || '')}${f.ciencia ? ', com ciência da menina' : ''}`

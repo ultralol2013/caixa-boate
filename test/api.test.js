@@ -721,12 +721,20 @@ function comoDona(api) {
     assert.deepStrictEqual(l.map((e) => [e.ip, e.tipo]), [
       ['192.168.0.15', 'principal'], ['192.168.56.1', 'virtual'], ['172.22.80.1', 'virtual'], ['169.254.10.2', 'sem_rede'],
     ]);
+    // Tailscale (acesso de casa) aparece como "remoto", depois da rede da casa e antes das virtuais
+    const comTs = rede.classificarEnderecos({ ...ifs, Tailscale: [{ family: 'IPv4', address: '100.101.7.9', internal: false }] }, '192.168.0.15');
+    assert.deepStrictEqual(comTs.slice(0, 2).map((e) => [e.ip, e.tipo]), [['192.168.0.15', 'principal'], ['100.101.7.9', 'remoto']]);
+    assert.strictEqual(rede.ehTailscale('100.128.0.1'), false);
+    assert.strictEqual(rede.ehTailscale('100.64.0.1'), true);
+    assert.strictEqual(rede.regraAceitaRemoto([{ acao: 'Allow', ativa: 'True', remoto: 'LocalSubnet' }]), false);
+    assert.strictEqual(rede.regraAceitaRemoto([{ acao: 'Allow', ativa: 'True', remoto: 'LocalSubnet,100.64.0.0/255.192.0.0' }]), true);
     // Sem saber a rota, a placa comum da rede local vem antes da virtual
     assert.strictEqual(rede.classificarEnderecos(ifs, null)[0].ip, '192.168.0.15');
     // Liberação do firewall: só a porta, só a rede local, e tira bloqueios do programa
     const sc = rede.scriptLiberar("C:\\Program Files\\Caixa Boate\\Caixa d'Boate.exe", 3700);
     assert.match(sc, /-LocalPort 3700/);
-    assert.match(sc, /-RemoteAddress LocalSubnet/);
+    assert.match(sc, /-RemoteAddress @\('LocalSubnet','100\.64\.0\.0\/10'\)/);
+    assert.match(rede.comandoManual(3700), /remoteip=localsubnet,100\.64\.0\.0\/10/);
     assert.match(sc, /Caixa d''Boate\.exe/);
     assert.match(sc, /Action\] -eq 'Block'|Action -eq 'Block'/);
   });
@@ -790,11 +798,127 @@ function comoDona(api) {
     assert.ok(api.comanda(c.id).itens.some((i) => i.menina_nome === 'Bia'));
     // o CPF fica livre para um novo cadastro
     api.salvarMenina({ nome: 'Bia nova', cpf: '529.982.247-25' });
-    // sem histórico: apagada de vez
-    assert.strictEqual(api.excluirMenina({ id: caca }).historico_guardado, false);
+    // mesmo sem movimento o cadastro não é apagado: vai para as removidas
+    assert.strictEqual(api.excluirMenina({ id: caca }).historico_guardado, true);
     assert.throws(() => api.excluirMenina({ id: caca }), /não encontrada/);
     assert.throws(() => api.excluirMenina({ id: bia }), /não encontrada/);
     assert.ok(api.listarMeninas().some((m) => m.id === ana));
+    const arq = api.listarMeninasArquivadas();
+    assert.deepStrictEqual(arq.map((m) => m.nome).sort(), ['Bia', 'Cacá']);
+    // restaurar traz de volta com o mesmo código; o CPF da Bia agora é da "Bia nova", então avisa
+    assert.throws(() => api.restaurarMenina({ id: bia }), /CPF/);
+    const codigoCaca = arq.find((m) => m.id === caca).codigo;
+    api.restaurarMenina({ id: caca });
+    const volta = api.listarMeninas().find((m) => m.id === caca);
+    assert.strictEqual(volta.codigo, codigoCaca);
+    assert.ok(!api.listarMeninasArquivadas().some((m) => m.id === caca));
+  });
+
+  await teste('acertar conta: zerar saldo não apaga a menina nem mexe na gaveta', async () => {
+    const { api, ana } = await novoSistema();
+    comoGerente(api);
+    api.abrirCaixa({ valor_inicial: 5000 });
+    const c = api.abrirComanda({ numero: '1' });
+    api.adicionarPG({ comanda_id: c.id, menina_id: ana, valor: 10000 });
+    api.fecharComanda({ comanda_id: c.id, recebimentos: [{ categoria: 'pg', forma: 'dinheiro', valor: 10000 }] });
+    assert.strictEqual(api.resumoMeninas().find((m) => m.id === ana).geral.saldo, 10000);
+    // zerar é só da dona
+    assert.throws(() => api.acertarSaldoMenina({ menina_id: ana, motivo: 'pago por fora' }), /dona/);
+    comoDona(api);
+    const esperadoAntes = api.caixaAtual().dona.esperado;
+    assert.throws(() => api.acertarSaldoMenina({ menina_id: ana }), /motivo/);
+    const s = api.acertarSaldoMenina({ menina_id: ana, motivo: 'pago por fora' });
+    assert.strictEqual(s.saldo, 0);
+    assert.strictEqual(api.caixaAtual().dona.esperado, esperadoAntes);
+    assert.throws(() => api.acertarSaldoMenina({ menina_id: ana, motivo: 'de novo' }), /já está zerado/);
+    // ela continua no cadastro, com o histórico do PG e do acerto
+    assert.ok(api.listarMeninas().some((m) => m.id === ana));
+    const e = api.extratoMenina({ menina_id: ana, caixa_id: c.caixa_id });
+    assert.strictEqual(e.resumo.pg, 10000);
+    assert.strictEqual(e.resumo.saldo, 0);
+    assert.strictEqual(e.ajustes[0].tipo, 'acerto');
+    // dá para desfazer o acerto
+    const aj = e.ajustes[0].id;
+    assert.throws(() => api.cancelarAjusteMenina({ id: aj }), /motivo/);
+    assert.strictEqual(api.cancelarAjusteMenina({ id: aj, motivo: 'engano' }).saldo, 10000);
+    assert.throws(() => api.cancelarAjusteMenina({ id: aj, motivo: 'engano' }), /já foi cancelado/);
+    assert.ok(api.auditoria({}).some((a) => a.acao === 'acerto_menina'));
+  });
+
+  await teste('dívida da menina: desconta do saldo, pode ficar devendo e trava a remoção', async () => {
+    const { api, ana, cerveja } = await novoSistema();
+    comoGerente(api);
+    api.abrirCaixa({ valor_inicial: 0 });
+    assert.throws(() => api.lancarDividaMenina({ menina_id: ana, valor: 2000 }), /descrição/);
+    assert.throws(() => api.lancarDividaMenina({ menina_id: ana, valor: 0, descricao: 'x' }), /maior que zero/);
+    let s = api.lancarDividaMenina({ menina_id: ana, valor: 3000, descricao: '2 cervejas que ela consumiu' });
+    assert.strictEqual(s.saldo, -3000);
+    assert.throws(() => api.excluirMenina({ id: ana }), /deve/);
+    // o que ela ganha depois abate a dívida
+    const c = api.abrirComanda({ numero: '1' });
+    api.adicionarPG({ comanda_id: c.id, menina_id: ana, valor: 10000 });
+    api.fecharComanda({ comanda_id: c.id, recebimentos: [{ categoria: 'pg', forma: 'dinheiro', valor: 10000 }] });
+    assert.strictEqual(api.resumoMeninas().find((m) => m.id === ana).geral.saldo, 7000);
+    // não dá para pagar mais do que o saldo já descontada a dívida
+    assert.throws(() => api.pagarMenina({ menina_id: ana, valor: 10000 }), /maior que o saldo/);
+    api.pagarMenina({ menina_id: ana, valor: 7000 });
+    // gerente não lança crédito nem cancela
+    assert.throws(() => api.lancarCreditoMenina({ menina_id: ana, valor: 100, descricao: 'x' }), /dona/);
+    // o painel do celular mostra a dívida
+    const p = api.painelDados(ana);
+    assert.ok(p.atual.ajustes.some((x) => x.tipo === 'divida' && x.valor === -3000));
+    assert.strictEqual(p.saldo.saldo, 0);
+    api.excluirMenina({ id: ana });
+  });
+
+  await teste('histórico detalhado por dia: PG, comissões, quartos, pagamentos, dívidas e pendentes', async () => {
+    const { api, ana, cerveja } = await novoSistema();
+    comoDona(api);
+    api.salvarProduto({ id: cerveja, nome: 'Cerveja', categoria: 'Bebidas', preco: 1500, comissao: 500, controla_estoque: true, ativo: true });
+    comoGerente(api);
+    const caixa1 = api.abrirCaixa({ valor_inicial: 0 });
+    let c = api.abrirComanda({ numero: '1' });
+    api.adicionarProduto({ comanda_id: c.id, produto_id: cerveja, qtd: 2, menina_id: ana });
+    api.lancarPGQuarto({ comanda_id: c.id, menina_id: ana, valor_pg: 20000, valor_quarto: 5000, quarto: '3' });
+    api.fecharComanda({ comanda_id: c.id, recebimentos: [
+      { categoria: 'bar', forma: 'dinheiro', valor: 3000 }, { categoria: 'pg', forma: 'dinheiro', valor: 20000 }, { categoria: 'quarto', forma: 'dinheiro', valor: 5000 }] });
+    api.lancarDividaMenina({ menina_id: ana, valor: 1500, descricao: 'Consumo não pago' });
+    api.pagarMenina({ menina_id: ana, valor: 5000 });
+    // comanda ainda aberta: aparece como pendente, fora do saldo
+    const aberta = api.abrirComanda({ numero: '2' });
+    api.adicionarPG({ comanda_id: aberta.id, menina_id: ana, valor: 10000 });
+
+    const h = api.historicoMenina({ menina_id: ana, de: '2000-01-01T00:00:00.000Z', ate: '2100-01-01T00:00:00.000Z' });
+    assert.strictEqual(h.saldo_anterior, 0);
+    assert.strictEqual(h.dias.length, 1);
+    const d = h.dias[0];
+    assert.strictEqual(d.qtd_pg, 1);
+    assert.strictEqual(d.pg_cliente, 20000);
+    assert.strictEqual(d.pg, 20000); // config padrão: 100% do PG é dela
+    assert.strictEqual(d.qtd_bebidas, 1);
+    assert.strictEqual(d.comissao, 1000);
+    assert.strictEqual(d.quartos, 1);
+    assert.strictEqual(d.quarto_valor, 5000);
+    assert.strictEqual(d.pago, 5000);
+    assert.strictEqual(d.dividas, 1500);
+    assert.strictEqual(d.saldo_dia, 20000 + 1000 - 5000 - 1500);
+    assert.strictEqual(h.saldo_final, h.geral.saldo);
+    assert.strictEqual(h.pendentes.length, 1);
+    assert.strictEqual(h.pendentes[0].valor_venda, 10000);
+    // período antes de tudo: nada, e o saldo anterior do período depois conta tudo
+    const depois = api.historicoMenina({ menina_id: ana, de: '2100-01-01T00:00:00.000Z', ate: '2100-02-01T00:00:00.000Z' });
+    assert.strictEqual(depois.dias.length, 0);
+    assert.strictEqual(depois.saldo_anterior, h.saldo_final);
+    // continua disponível depois que ela é removida
+    api.cancelarComanda({ comanda_id: aberta.id, motivo: 'teste' });
+    comoDona(api);
+    api.acertarSaldoMenina({ menina_id: ana, motivo: 'acerto do mês' });
+    api.excluirMenina({ id: ana });
+    const h2 = api.historicoMenina({ menina_id: ana, de: '2000-01-01T00:00:00.000Z', ate: '2100-01-01T00:00:00.000Z' });
+    assert.strictEqual(h2.menina.excluida, 1);
+    assert.strictEqual(h2.saldo_final, 0);
+    assert.ok(h2.dias[0].linhas.some((l) => l.tipo === 'acerto'));
+    assert.ok(caixa1);
   });
 
   await teste('impressora: dona configura; gerente recebe a configuração para imprimir', async () => {

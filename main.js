@@ -130,7 +130,7 @@ async function iniciar() {
     const info = await painel.info();
     const enderecos = [];
     for (const e of info.enderecos) {
-      if (e.tipo === 'principal' || e.tipo === 'rede' || e.tipo === 'outro') {
+      if (e.tipo === 'principal' || e.tipo === 'rede' || e.tipo === 'outro' || e.tipo === 'remoto') {
         const url = String(e.url).replace(/\/+$/, '') + '/sistema';
         enderecos.push({ ...e, url, qr: await QRCode.toDataURL(url, { margin: 1, width: 240 }) });
       }
@@ -143,13 +143,15 @@ async function iniciar() {
     const info = await painel.info();
     const testes = [];
     for (const e of info.enderecos.filter((x) => x.tipo !== 'sem_rede')) testes.push({ ...e, responde: await rede.testarEndereco(e.url) });
+    const sistema = await rede.diagnosticoWindows(process.execPath, info.porta);
     return {
+      remoto_liberado: !!(sistema && !sistema.erro && rede.regraAceitaRemoto(sistema.nossa)),
       ativo: info.ativo,
       porta: info.porta || Number(api._config().painel_porta) || 3700,
       erro: painelErro,
       windows: process.platform === 'win32',
       testes,
-      sistema: await rede.diagnosticoWindows(process.execPath, info.porta),
+      sistema,
       comando: rede.comandoManual(info.porta || Number(api._config().painel_porta) || 3700),
     };
   });

@@ -105,3 +105,16 @@ Em Configurações > Taxa de serviço a dona escolhe:
 Também escolhe a porcentagem e sobre o que ela é calculada (comanda inteira, BAR + QUARTO/SAÍDA ou
 só o BAR). Na hora de receber, se o cliente não quiser pagar a taxa, marque "Cliente não quis pagar
 a taxa de serviço" (fica registrado na Auditoria).
+
+## Conta e histórico das meninas (1.5.0)
+
+- **Remover nunca apaga.** "Remover" só tira a menina da lista (arquivada): o cadastro, o código, o CPF e todo o histórico ficam guardados. Pede confirmação (digitar REMOVER) e fica na tela **Meninas > Removidas**, de onde dá para ver o histórico e **Restaurar**.
+- **Acertar conta** (tela Meninas): zera o valor a receber sem apagar a menina e sem tirar dinheiro da gaveta.
+  - *Lançar dívida / consumo não pago* (gerente ou dona): desconta do que ela tem a receber; se passar, ela fica devendo e o valor sai das próximas noites.
+  - *Zerar saldo* e *Lançar crédito* (só a dona): pedem motivo e podem ser desfeitos no histórico.
+- **Histórico** (tela Meninas > Histórico): por período e dia a dia, mostra PG (valor cobrado e a parte dela), comissões de bebida, quartos/saídas, pagamentos feitos a ela, dívidas, acertos e o saldo no fim de cada dia, além do que está em comanda ainda aberta (cliente ainda não pagou). Dá para imprimir o resumo.
+- O painel do celular da menina também mostra as dívidas e acertos, e "Você está devendo" quando o saldo fica negativo.
+
+## Acesso de casa (1.5.0)
+
+A dona acessa o sistema da boate de casa pelo navegador, via Tailscale, sem instalar outra cópia. Passo a passo em [ACESSO-DE-CASA.md](ACESSO-DE-CASA.md). O firewall agora libera a porta para a rede local e para a faixa do Tailscale; quem já usava precisa clicar uma vez em "Liberar no firewall".

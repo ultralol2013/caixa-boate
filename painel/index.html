@@ -25,7 +25,7 @@
   .linha { display:flex; justify-content:space-between; align-items:center; gap:10px; padding:10px 0; border-bottom:1px solid var(--borda); }
   .linha:last-child { border-bottom:0; }
   .tag { font-size:12px; padding:2px 8px; border-radius:99px; background:var(--painel2); color:var(--suave); margin-right:6px; }
-  .tag.pg { color:#e3b5ff; } .tag.com { color:#7fd6ff; } .tag.pag { color:var(--ok); }
+  .tag.pg { color:#e3b5ff; } .tag.com { color:#7fd6ff; } .tag.pag { color:var(--ok); } .tag.aj { color:#ffb37f; }
   .neg { color:var(--ok); }
   input, select, button { font:inherit; color:inherit; }
   input, select { width:100%; background:var(--fundo); border:1px solid var(--borda); border-radius:10px; padding:12px; }
@@ -99,6 +99,7 @@ function desenhar(d) {
   const itens = a ? [
     ...a.lancamentos.map((l) => ({ t: l.criado_em, html: `<div><span class="tag ${l.tipo === 'pg' ? 'pg' : 'com'}">${l.tipo === 'pg' ? 'PG' : 'Comissão'}</span>${esc(l.tipo === 'pg' ? '' : l.descricao.replace('Comissão de bebida: ', ''))}<div class="rotulo">${hora(l.criado_em)}</div></div><b>${brl(l.valor)}</b>` })),
     ...a.pagamentos.map((p) => ({ t: p.criado_em, html: `<div><span class="tag pag">Recebido</span><div class="rotulo">${hora(p.criado_em)}</div></div><b class="neg">−${brl(p.valor)}</b>` })),
+    ...(a.ajustes || []).map((x) => ({ t: x.criado_em, html: `<div><span class="tag aj">${x.tipo === 'divida' ? 'Dívida' : x.tipo === 'credito' ? 'Crédito' : 'Acerto'}</span>${esc(x.descricao)}<div class="rotulo">${hora(x.criado_em)}</div></div><b>${x.valor < 0 ? '−' : ''}${brl(Math.abs(x.valor))}</b>` })),
   ].sort((x, y) => x.t.localeCompare(y.t)) : [];
   const aberto = a && a.caixa && a.caixa.status === 'aberto';
   app.innerHTML = `${cabecalho()}
@@ -107,8 +108,8 @@ function desenhar(d) {
       <button class="sec" id="sair">Sair</button>
     </div>
     <div class="cartao destaque">
-      <div class="rotulo">Total a receber</div>
-      <div class="valor">${brl(d.saldo.saldo)}</div>
+      <div class="rotulo">${d.saldo.saldo < 0 ? 'Você está devendo' : 'Total a receber'}</div>
+      <div class="valor">${brl(Math.abs(d.saldo.saldo))}</div>
       <div class="rotulo">Já recebido no total: ${brl(d.saldo.pago)}</div>
     </div>
     <div class="cartao">
