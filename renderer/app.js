@@ -3,10 +3,13 @@ const $ = (sel, el = document) => el.querySelector(sel);
 const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
 
 const FORMAS = { dinheiro: 'Dinheiro', pix: 'Pix', debito: 'Débito', credito: 'Crédito' };
-const CATS = { bar: 'BAR', quarto: 'QUARTO/SAÍDA', pg: 'PG', taxa: 'TAXA DE SERVIÇO', taxa_cliente: 'TAXA DE SERVIÇO (só cliente)' };
+const CATS = { bar: 'BAR', quarto: 'QUARTO/SAÍDA', pg: 'PG', taxa: 'TAXA DE SERVIÇO', taxa_cliente: 'TAXA DE SERVIÇO (só cliente)',
+  acrescimo: 'ACRÉSCIMO DO PAGAMENTO', acrescimo_cliente: 'ACRÉSCIMO DO PAGAMENTO (só cliente)' };
 const CAT_LISTA = ['bar', 'quarto', 'pg'];
 // Linha da taxa de serviço (porcentagem do cliente) para comanda e comprovante.
 const nomeTaxa = (c) => `Taxa de serviço (${String(c.taxa_perc).replace('.', ',')}%)`;
+// Linha do acréscimo da forma de pagamento (Pix, débito, crédito) para comanda e comprovante.
+const nomeAcrescimo = (forma, perc) => `Acréscimo ${FORMAS[forma] || forma} (${String(perc).replace('.', ',')}%)`;
 const STATUS_DIF = { correto: 'Caixa correto', sobra: 'Sobra', falta: 'Falta' };
 
 const estado = { usuario: null, config: {}, tela: 'comandas', comandaId: null, caixaId: null, meninaId: null, meninaCaixa: null, historicoId: null, modoComanda: 'digitar' };
@@ -14,7 +17,7 @@ const ehDona = () => estado.usuario && estado.usuario.perfil === 'admin';
 const pixAtivo = () => estado.config.pix_ativo === '1';
 // Formas de pagamento que aparecem nas telas (Pix só quando ligado nas Configurações).
 const formasUI = () => Object.fromEntries(Object.entries(FORMAS).filter(([k]) => k !== 'pix' || pixAtivo()));
-const TIPO_MOV = { retirada: 'Retirada', suprimento: 'Suprimento', repasse: 'Pagamento à menina' };
+const TIPO_MOV = { retirada: 'Retirada', suprimento: 'Suprimento', repasse: 'Pagamento à menina', recebimento_menina: 'Recebido de menina' };
 
 // ---------- utilidades ----------
 function esc(s) {
@@ -420,9 +423,12 @@ async function telaCaixa() {
       ${cartao('TOTAL DA CASA', brl(t.casa))}
       ${cartao('PG (das meninas)', brl(t.pg), `<div class="rotulo">Fora do faturamento · recebido no balcão: ${brl(t.total)}</div>`)}
     </div>
-    ${t.taxa || t.taxa_cliente ? `<div class="grade g4" style="margin-top:10px">
+    ${t.taxa || t.taxa_cliente || t.acrescimo || t.acrescimo_cliente || cx.totalRecebidoMeninas ? `<div class="grade g4" style="margin-top:10px">
       ${t.taxa ? cartao('Taxa de serviço', brl(t.taxa), '<div class="rotulo">Já somada no TOTAL DA CASA</div>') : ''}
       ${t.taxa_cliente ? cartao('Taxa de serviço (só do cliente)', brl(t.taxa_cliente), '<div class="rotulo">Fora do faturamento e do relatório · o dinheiro está no caixa</div>') : ''}
+      ${t.acrescimo ? cartao('Acréscimo Pix/cartão', brl(t.acrescimo), '<div class="rotulo">Já somado no TOTAL DA CASA</div>') : ''}
+      ${t.acrescimo_cliente ? cartao('Acréscimo Pix/cartão (só do cliente)', brl(t.acrescimo_cliente), '<div class="rotulo">Fora do faturamento e do relatório · o dinheiro está no caixa</div>') : ''}
+      ${cx.totalRecebidoMeninas ? cartao('Recebido de meninas', brl(cx.totalRecebidoMeninas), '<div class="rotulo">Dívidas pagas à casa · não é venda do bar</div>') : ''}
     </div>` : ''}
     <h3 style="margin-top:16px">Cartão e meninas</h3>
     <div class="grade g3">
@@ -454,10 +460,10 @@ async function telaCaixa() {
 function tabelaMovimentos(movs, comCorrecao) {
   if (!movs.length) return '<p class="rotulo">Nenhum lançamento.</p>';
   return `<table><tr><th>Hora</th><th>Tipo</th><th>Categoria</th><th>Motivo</th><th>Responsável</th><th class="d">Valor</th>${comCorrecao ? '<th></th>' : ''}</tr>${movs
-    .map((m) => `<tr class="${m.cancelado ? 'cancelado' : ''}"><td>${hora(m.criado_em)}</td><td>${TIPO_MOV[m.tipo] || m.tipo}${m.tipo === 'repasse' && m.forma !== 'dinheiro' ? ' (fora da gaveta)' : ''}</td>
-      <td>${esc(m.tipo === 'repasse' ? m.menina_nome : m.categoria || '')}</td>
-      <td>${esc(m.descricao)}</td><td>${esc(m.usuario_nome)}</td><td class="d">${m.tipo === 'suprimento' ? '+' : '−'}${brl(m.valor)}</td>
-      ${comCorrecao ? `<td class="d"><button class="btn peq" data-corr-mov="${m.id}">Corrigir</button></td>` : ''}</tr>`)
+    .map((m) => `<tr class="${m.cancelado ? 'cancelado' : ''}"><td>${hora(m.criado_em)}</td><td>${TIPO_MOV[m.tipo] || m.tipo}${m.tipo === 'repasse' && m.forma !== 'dinheiro' ? ' (fora da gaveta)' : ''}${m.tipo === 'recebimento_menina' && m.forma !== 'dinheiro' ? ` (${FORMAS[m.forma] || m.forma})` : ''}</td>
+      <td>${esc(m.tipo === 'repasse' || m.tipo === 'recebimento_menina' ? m.menina_nome : m.categoria || '')}</td>
+      <td>${esc(m.descricao)}</td><td>${esc(m.usuario_nome)}</td><td class="d">${m.tipo === 'suprimento' || m.tipo === 'recebimento_menina' ? '+' : '−'}${brl(m.valor)}</td>
+      ${comCorrecao && m.tipo !== 'recebimento_menina' ? `<td class="d"><button class="btn peq" data-corr-mov="${m.id}">Corrigir</button></td>` : comCorrecao ? '<td></td>' : ''}</tr>`)
     .join('')}</table>`;
 }
 
@@ -537,9 +543,12 @@ async function modalFecharCaixa(cx) {
       <tr><td>BAR</td><td class="d">${brl(t.bar)}</td></tr>
       <tr><td>QUARTO/SAÍDA</td><td class="d">${brl(t.quarto)}</td></tr>
       ${t.taxa ? `<tr><td>Taxa de serviço</td><td class="d">${brl(t.taxa)}</td></tr>` : ''}
+      ${t.acrescimo ? `<tr><td>Acréscimo Pix/cartão</td><td class="d">${brl(t.acrescimo)}</td></tr>` : ''}
       <tr><td><b>TOTAL DA CASA</b></td><td class="d"><b>${brl(t.casa)}</b></td></tr>
       <tr><td>PG (das meninas)</td><td class="d">${brl(t.pg)}</td></tr>
       ${t.taxa_cliente ? `<tr><td>Taxa de serviço (só do cliente)</td><td class="d">${brl(t.taxa_cliente)}</td></tr>` : ''}
+      ${t.acrescimo_cliente ? `<tr><td>Acréscimo Pix/cartão (só do cliente)</td><td class="d">${brl(t.acrescimo_cliente)}</td></tr>` : ''}
+      ${cx.totalRecebidoMeninas ? `<tr><td>Recebido de meninas (dívidas)</td><td class="d">${brl(cx.totalRecebidoMeninas)}</td></tr>` : ''}
       <tr><td>Total recebido no balcão</td><td class="d">${brl(t.total)}</td></tr>
       <tr><td>Cartão</td><td class="d">${brl(t.cartao)}</td></tr>
       ${pixAtivo() || t.pix ? `<tr><td>Pix</td><td class="d">${brl(t.pix)}</td></tr>` : ''}
@@ -718,8 +727,17 @@ function tabelaItens(c, aberta) {
       <tr><td>QUARTO/SAÍDA</td><td class="d">${brl(c.quarto)}</td></tr>
       ${c.pg ? `<tr><td>PG</td><td class="d">${brl(c.pg)}</td></tr>` : ''}
       ${c.taxa ? `<tr><td>Subtotal</td><td class="d">${brl(c.subtotal)}</td></tr><tr><td>${nomeTaxa(c)}</td><td class="d">${brl(c.taxa)}</td></tr>` : ''}
+      ${c.acrescimo ? `<tr><td>${nomeAcrescimo(c.acr_forma, c.acr_perc)}</td><td class="d">${brl(c.acrescimo)}</td></tr>` : ''}
       <tr><td><b>TOTAL</b></td><td class="d num">${brl(c.total)}</td></tr>
+      ${aberta && textoAcrescimos(c) ? `<tr><td colspan="2" class="rotulo">${textoAcrescimos(c)}</td></tr>` : ''}
     </table>`;
+}
+
+// Aviso das porcentagens de cada forma para a comanda ainda aberta (ex.: "No fechamento: Pix +10% · Débito +20%").
+function textoAcrescimos(c) {
+  if (!c.acr_modo || c.acr_modo === 'desligado') return '';
+  const l = (c.acr_percs || []).filter((p) => p.perc > 0).map((p) => `${FORMAS[p.forma]} +${String(p.perc).replace('.', ',')}%`);
+  return l.length ? `No pagamento: ${l.join(' · ')}` : '';
 }
 
 async function telaComanda(id) {
@@ -972,6 +990,7 @@ async function telaComanda(id) {
 // A taxa de serviço (quando a dona ligou) vem num bloco próprio; o cliente pode recusar a taxa.
 // opcoes.programa: recebe só o programa (PG + quarto/saída) agora; a comanda continua aberta com a bebida.
 function modalPagamento(c, opcoes = {}) {
+  if (c.acr_modo && c.acr_modo !== 'desligado') return modalPagamentoAcrescimo(c, opcoes);
   const programa = !!opcoes.programa;
   const linhas = [];
   let semTaxa = false;
@@ -1028,6 +1047,68 @@ function modalPagamento(c, opcoes = {}) {
     $('#confirma', el).onclick = () => tenta(async () => {
       const imprimir = $('#imp', el).checked;
       const recebimentos = linhas.filter((l) => l.categoria !== 'taxa' || !semTaxa);
+      if (programa) {
+        const r = await api('pagarPrograma', { comanda_id: c.id, item_ids: c.item_ids, recebimentos, sem_taxa: semTaxa });
+        fecharModal();
+        aviso('Programa pago. A comanda continua aberta com a bebida.');
+        if (imprimir) await imprimirComanda(r.pago);
+        telaComanda(c.id);
+        return;
+      }
+      const r = await api('fecharComanda', { comanda_id: c.id, recebimentos, sem_taxa: semTaxa });
+      fecharModal();
+      aviso('Comanda fechada.');
+      if (imprimir) await imprimirComanda(r);
+      estado.comandaId = null;
+      telaComandas();
+    });
+  };
+  desenha();
+}
+
+// Recebimento com o acréscimo da forma de pagamento ligado: a comanda inteira numa forma só, e a porcentagem
+// dessa forma (Pix, débito, crédito) é somada ao total cobrado do cliente.
+function modalPagamentoAcrescimo(c, opcoes = {}) {
+  const programa = !!opcoes.programa;
+  let semTaxa = false;
+  const percs = Object.fromEntries((c.acr_percs || []).map((p) => [p.forma, Number(p.perc) || 0]));
+  const formas = Object.entries(formasUI());
+  let forma = formas.length ? formas[0][0] : 'dinheiro';
+  const taxaAtual = () => (semTaxa ? 0 : c.taxa);
+  const base = () => c.bar + c.quarto + c.pg + taxaAtual();
+  const acrescimo = () => Math.round((base() * (percs[forma] || 0)) / 100);
+  if (base() <= 0) return aviso('A comanda está vazia.', 'erro');
+  const el = abrirModal(`<h2>${programa ? `Pagar o programa · comanda ${esc(c.numero)}` : `Receber comanda ${esc(c.numero)}`}</h2>
+    ${programa ? `<p class="rotulo">${c.itens.map((i) => esc(i.descricao)).join(' · ')}<br>A bebida continua na comanda para pagar no fechamento.</p>` : ''}
+    <p class="rotulo">O cliente paga a comanda inteira numa forma só. A porcentagem da forma é somada ao total.</p><div id="pg"></div>`);
+  const desenha = () => {
+    const acr = acrescimo();
+    const pc = percs[forma] || 0;
+    $('#pg', el).innerHTML = `
+      <div class="cartao grade">
+        <label>Forma de pagamento
+          <select id="forma">${formas.map(([k, n]) => `<option value="${k}" ${k === forma ? 'selected' : ''}>${n}${percs[k] ? ` (+${String(percs[k]).replace('.', ',')}%)` : ''}</option>`).join('')}</select>
+        </label>
+        <table>
+          ${CAT_LISTA.filter((cat) => c[cat] > 0).map((cat) => `<tr><td>${CATS[cat]}</td><td class="d">${brl(c[cat])}</td></tr>`).join('')}
+          ${taxaAtual() > 0 ? `<tr><td>${nomeTaxa(c)}</td><td class="d">${brl(taxaAtual())}</td></tr>` : ''}
+          ${acr > 0 ? `<tr><td>${nomeAcrescimo(forma, pc)}</td><td class="d">${brl(acr)}</td></tr>` : ''}
+          <tr><td><b>Total a cobrar</b></td><td class="d"><b class="num">${brl(base() + acr)}</b></td></tr>
+        </table>
+      </div>
+      ${c.taxa > 0 ? `<label class="check"><input type="checkbox" id="sem-taxa" ${semTaxa ? 'checked' : ''}> Cliente não quis pagar a taxa de serviço (${brl(c.taxa)})</label>` : ''}
+      <label class="check"><input type="checkbox" id="imp"> Imprimir comprovante</label>
+      <div class="linha"><button class="btn primario grande" id="confirma">Confirmar recebimento de ${brl(base() + acr)}</button><button class="btn" id="cancela">Cancelar</button></div>`;
+    $('#forma', el).onchange = (e) => { forma = e.target.value; desenha(); };
+    const st = $('#sem-taxa', el);
+    if (st) st.onchange = () => { semTaxa = st.checked; desenha(); };
+    $('#cancela', el).onclick = fecharModal;
+    $('#confirma', el).onclick = () => tenta(async () => {
+      const imprimir = $('#imp', el).checked;
+      const recebimentos = [...CAT_LISTA, 'taxa']
+        .map((cat) => ({ categoria: cat, forma, valor: cat === 'taxa' ? taxaAtual() : c[cat] }))
+        .filter((l) => l.valor > 0);
+      if (acrescimo() > 0) recebimentos.push({ categoria: 'acrescimo', forma, valor: acrescimo() });
       if (programa) {
         const r = await api('pagarPrograma', { comanda_id: c.id, item_ids: c.item_ids, recebimentos, sem_taxa: semTaxa });
         fecharModal();
@@ -1164,10 +1245,10 @@ async function telaConferenciaCaixa(id) {
     <div class="grade g2" style="margin-top:14px;align-items:start">
       <div class="cartao"><h2>Movimento</h2><table>
         <tr><th></th>${Object.values(formasUI()).map((f) => `<th class="d">${f}</th>`).join('')}<th class="d">Total</th></tr>
-        ${[...CAT_LISTA, 'taxa', 'taxa_cliente'].filter((cat) => CAT_LISTA.includes(cat) || t[cat]).map((cat) => `<tr><td>${CATS[cat]}</td>${Object.keys(formasUI()).map((f) => `<td class="d">${brl(cx.porCategoria[cat][f])}</td>`).join('')}<td class="d"><b>${brl(t[cat])}</b></td></tr>`).join('')}
+        ${[...CAT_LISTA, 'taxa', 'taxa_cliente', 'acrescimo', 'acrescimo_cliente'].filter((cat) => CAT_LISTA.includes(cat) || t[cat]).map((cat) => `<tr><td>${CATS[cat]}</td>${Object.keys(formasUI()).map((f) => `<td class="d">${brl(cx.porCategoria[cat][f])}</td>`).join('')}<td class="d"><b>${brl(t[cat])}</b></td></tr>`).join('')}
         <tr><td><b>Total</b></td>${Object.keys(formasUI()).map((f) => `<td class="d">${brl(t[f])}</td>`).join('')}<td class="d"><b>${brl(t.total)}</b></td></tr>
       </table>
-      <p class="rotulo">Total da casa (BAR + QUARTO/SAÍDA${t.taxa ? ' + taxa de serviço' : ''}): <b>${brl(t.casa)}</b> · PG é das meninas e fica fora do faturamento.${t.taxa_cliente ? ` A taxa de serviço só do cliente (${brl(t.taxa_cliente)}) também fica fora do faturamento, mas o dinheiro está no caixa.` : ''}</p>
+      <p class="rotulo">Total da casa (BAR + QUARTO/SAÍDA${t.taxa ? ' + taxa de serviço' : ''}${t.acrescimo ? ' + acréscimo Pix/cartão' : ''}): <b>${brl(t.casa)}</b> · PG é das meninas e fica fora do faturamento.${t.taxa_cliente ? ` A taxa de serviço só do cliente (${brl(t.taxa_cliente)}) também fica fora do faturamento, mas o dinheiro está no caixa.` : ''}${t.acrescimo_cliente ? ` O acréscimo Pix/cartão só do cliente (${brl(t.acrescimo_cliente)}) também fica fora do faturamento, mas o dinheiro está no caixa.` : ''}${cx.totalRecebidoMeninas ? ` Recebido de meninas (dívidas pagas): ${brl(cx.totalRecebidoMeninas)}.` : ''}</p>
       <h3>Meninas</h3><table>
         <tr><td>PG (parte das meninas)</td><td class="d">${brl(cx.meninas.pg)}</td></tr>
         <tr><td>Comissões de bebidas</td><td class="d">${brl(cx.meninas.comissao)}</td></tr>
@@ -1330,8 +1411,11 @@ function imprimirComanda(c) {
     <table><tr><td>BAR</td><td class="d">${brl(c.bar)}</td></tr><tr><td>QUARTO/SAÍDA</td><td class="d">${brl(c.quarto)}</td></tr>
     ${c.pg ? `<tr><td>PG</td><td class="d">${brl(c.pg)}</td></tr>` : ''}
     ${c.taxa ? `<tr><td>${nomeTaxa(c)}</td><td class="d">${brl(c.taxa)}</td></tr>` : ''}
-    <tr><td><b>TOTAL</b></td><td class="d"><b>${brl(c.total)}</b></td></tr></table><hr>
-    <table>${c.recebimentos.map((r) => `<tr><td>${FORMAS[r.forma]}</td><td class="d">${brl(r.valor)}</td></tr>`).join('')}</table><hr>
+    ${c.acrescimo ? `<tr><td>${nomeAcrescimo(c.acr_forma, c.acr_perc)}</td><td class="d">${brl(c.acrescimo)}</td></tr>` : ''}
+    <tr><td><b>TOTAL</b></td><td class="d"><b>${brl(c.total)}</b></td></tr></table>
+    ${c.status === 'aberta' && textoAcrescimos(c) ? `<div>${textoAcrescimos(c)}</div>` : ''}<hr>
+    <table>${Object.entries(c.recebimentos.reduce((t, r) => ({ ...t, [r.forma]: (t[r.forma] || 0) + r.valor }), {}))
+      .map(([f, v]) => `<tr><td>${FORMAS[f]}</td><td class="d">${brl(v)}</td></tr>`).join('')}</table><hr>
     ${c.pago_antes ? `<div>Programa já pago antes: ${brl(c.pago_antes)} (não incluído acima)</div><hr>` : ''}
     <div class="c">Obrigado pela preferência!</div>`);
 }
@@ -1346,8 +1430,11 @@ async function imprimirFechamento(cx) {
     <b>FATURAMENTO DO ESTABELECIMENTO</b>
     <table><tr><td>BAR</td><td class="d">${brl(t.bar)}</td></tr><tr><td>QUARTO/SAÍDA</td><td class="d">${brl(t.quarto)}</td></tr>
     ${t.taxa ? `<tr><td>TAXA DE SERVIÇO</td><td class="d">${brl(t.taxa)}</td></tr>` : ''}
+    ${t.acrescimo ? `<tr><td>ACRÉSCIMO PIX/CARTÃO</td><td class="d">${brl(t.acrescimo)}</td></tr>` : ''}
     <tr><td><b>TOTAL DA CASA</b></td><td class="d"><b>${brl(t.casa)}</b></td></tr></table>
-    ${t.taxa_cliente ? `<table><tr><td>Taxa de serviço só do cliente (fora do faturamento)</td><td class="d">${brl(t.taxa_cliente)}</td></tr></table>` : ''}<hr>
+    ${t.taxa_cliente ? `<table><tr><td>Taxa de serviço só do cliente (fora do faturamento)</td><td class="d">${brl(t.taxa_cliente)}</td></tr></table>` : ''}
+    ${t.acrescimo_cliente ? `<table><tr><td>Acréscimo Pix/cartão só do cliente (fora do faturamento)</td><td class="d">${brl(t.acrescimo_cliente)}</td></tr></table>` : ''}
+    ${cx.totalRecebidoMeninas ? `<table><tr><td>Recebido de meninas (dívidas pagas)</td><td class="d">${brl(cx.totalRecebidoMeninas)}</td></tr></table>` : ''}<hr>
     <b>VALORES DAS MENINAS</b>
     <table><tr><td>PG recebido</td><td class="d">${brl(t.pg)}</td></tr><tr><td>Comissões de bebidas</td><td class="d">${brl(cx.meninas.comissao)}</td></tr></table><hr>
     <b>FORMAS DE PAGAMENTO (tudo o que passou no balcão)</b>
@@ -1556,18 +1643,42 @@ async function telaMeninas() {
         <td>${f.impressoes ? f.impressoes + 'x' : '<span class="etiqueta alerta">não</span>'}</td>
         <td class="d"><button class="btn peq" data-fil="${f.menina_id}:${f.caixa_id}">Abrir</button></td></tr>`).join('')}
     </table></div>` : ''}
-    <div class="cartao"><h2>Cadastro ${caixaRef ? `<span class="rotulo">· valores do expediente #${caixaRef}</span>` : ''}</h2><table>
-      <tr><th>Código</th><th>Nome</th><th>CPF</th><th>Painel</th><th class="d">PG (noite)</th><th class="d">Comissões (noite)</th><th class="d">Saldo a receber</th><th>Filipeta</th><th>Situação</th><th></th></tr>
-      ${lista.map((m) => `<tr><td>${esc(m.codigo)}</td><td>${esc(m.nome)}</td><td>${esc(m.cpf || '')}</td><td>${m.tem_senha ? '<span class="etiqueta ok">com acesso</span>' : '<span class="etiqueta">sem senha</span>'}</td>
-        <td class="d">${brl(m.noite.pg)}</td><td class="d">${brl(m.noite.comissao)}</td><td class="d"><b class="${m.geral.saldo < 0 ? 'negativo' : ''}">${m.geral.saldo < 0 ? 'deve ' + brl(-m.geral.saldo) : brl(m.geral.saldo)}</b></td>
+    <div class="cartao"><div class="linha entre"><h2 style="margin:0">Cadastro ${caixaRef ? `<span class="rotulo">· "Entrou hoje" é do expediente #${caixaRef}</span>` : ''}</h2>
+      <label style="margin:0">Buscar por código ou nome<input id="busca-menina" placeholder="Ex.: M015" autocomplete="off" style="width:200px" value="${esc(estado.buscaMenina || '')}"></label></div>
+      <table id="tab-meninas" style="margin-top:8px">
+      <tr><th>Código</th><th>Nome</th><th>CPF</th><th>Painel</th><th class="d">Entrou hoje</th><th class="d">A receber</th><th class="d">Devendo</th><th>Filipeta</th><th>Situação</th><th></th></tr>
+      ${lista.map((m) => `<tr data-busca="${esc(`${m.codigo || ''} ${m.nome}`.toUpperCase())}" data-codigo="${esc(String(m.codigo || '').toUpperCase())}" data-id="${m.id}"><td><b>${esc(m.codigo)}</b></td><td>${esc(m.nome)}</td><td>${esc(m.cpf || '')}</td><td>${m.tem_senha ? '<span class="etiqueta ok">com acesso</span>' : '<span class="etiqueta">sem senha</span>'}</td>
+        <td class="d" title="PG ${brl(m.noite.pg)} · comissões ${brl(m.noite.comissao)}">${brl(m.noite.total)}</td>
+        <td class="d">${m.geral.saldo > 0 ? `<b>${brl(m.geral.saldo)}</b>` : '—'}</td>
+        <td class="d">${m.geral.saldo < 0 ? `<b class="negativo">${brl(-m.geral.saldo)}</b>` : '—'}</td>
         <td>${m.filipeta ? (m.filipeta.status === 'entregue' ? '<span class="etiqueta ok">entregue</span>' : '<span class="etiqueta alerta">pendente</span>') : '—'}</td>
         <td>${m.ativo ? '<span class="etiqueta ok">ativa</span>' : '<span class="etiqueta">inativa</span>'}</td>
-        <td class="d"><button class="btn peq" data-hist="${m.id}">Histórico</button> <button class="btn peq" data-rel="${m.id}">Noite</button> <button class="btn peq" data-acerto="${m.id}">Acertar conta</button> <button class="btn peq" data-ed="${m.id}">Editar</button> <button class="btn peq perigo" data-del="${m.id}">Remover</button></td></tr>`).join('') || '<tr><td colspan="10" class="rotulo">Nenhuma cadastrada.</td></tr>'}
-    </table></div>`;
+        <td class="d"><button class="btn peq primario" data-consumo="${m.id}">+ Lançar consumo</button>
+          ${m.geral.saldo < 0 ? `<button class="btn peq" data-receber="${m.id}">Receber pagamento</button>` : ''}
+          <button class="btn peq" data-rel="${m.id}">Extrato da noite</button> <button class="btn peq" data-hist="${m.id}">Histórico</button>
+          <button class="btn peq" data-acerto="${m.id}">Acertar conta</button> <button class="btn peq" data-ed="${m.id}">Editar</button> <button class="btn peq perigo" data-del="${m.id}">Remover</button></td></tr>`).join('') || '<tr><td colspan="10" class="rotulo">Nenhuma cadastrada.</td></tr>'}
+    </table><p class="rotulo" id="busca-vazia" style="display:none">Nenhuma menina com esse código ou nome.</p></div>`;
+  // Busca: filtra a lista enquanto digita; com Enter num código exato, abre o extrato dela.
+  const busca = $('#busca-menina');
+  const filtrar = () => {
+    const q = busca.value.trim().toUpperCase();
+    estado.buscaMenina = busca.value;
+    let n = 0;
+    $$('#tab-meninas tr[data-busca]').forEach((tr) => { const ok = !q || tr.dataset.busca.includes(q); tr.style.display = ok ? '' : 'none'; if (ok) n++; });
+    $('#busca-vazia').style.display = q && !n ? '' : 'none';
+  };
+  busca.oninput = filtrar;
+  busca.onkeydown = (ev) => {
+    if (ev.key !== 'Enter') return;
+    const q = busca.value.trim().toUpperCase();
+    const tr = $$('#tab-meninas tr[data-codigo]').find((x) => x.dataset.codigo === q);
+    if (tr) { estado.meninaId = Number(tr.dataset.id); estado.meninaCaixa = caixaRef; telaMeninas(); }
+  };
+  filtrar();
   const editar = (m = { ativo: 1 }) => {
     const el = abrirModal(`<h2>${m.id ? 'Editar' : 'Cadastrar'} menina</h2>
       <form id="f" class="grade">
-        ${m.codigo ? `<p class="rotulo">Código: <b>${esc(m.codigo)}</b></p>` : '<p class="rotulo">O código é criado automaticamente.</p>'}
+        <label>Código ${m.id ? '' : '(deixe vazio para criar automático)'}<input name="codigo" value="${esc(m.codigo || '')}" placeholder="Ex.: 101, ANA, M015" maxlength="12" style="text-transform:uppercase"></label>
         <label>Nome / identificação<input name="nome" value="${esc(m.nome)}" required></label>
         <label>CPF<input name="cpf" value="${esc(m.cpf)}" placeholder="000.000.000-00"></label>
         <label>Senha do painel no celular ${m.tem_senha ? '(já cadastrada; preencha só para trocar)' : '(mínimo 4 caracteres)'}<input name="senha_painel" type="password" autocomplete="new-password"></label>
@@ -1584,6 +1695,8 @@ async function telaMeninas() {
   $$('[data-ed]').forEach((b) => (b.onclick = () => editar(lista.find((m) => m.id === Number(b.dataset.ed)))));
   $$('[data-del]').forEach((b) => (b.onclick = () => removerMenina(lista.find((m) => m.id === Number(b.dataset.del)))));
   $$('[data-acerto]').forEach((b) => (b.onclick = () => modalAcertarConta(lista.find((m) => m.id === Number(b.dataset.acerto)), telaMeninas)));
+  $$('[data-consumo]').forEach((b) => (b.onclick = () => modalConsumoMenina(lista.find((m) => m.id === Number(b.dataset.consumo)), telaMeninas)));
+  $$('[data-receber]').forEach((b) => (b.onclick = () => modalReceberMenina(lista.find((m) => m.id === Number(b.dataset.receber)), telaMeninas)));
   $$('[data-hist]').forEach((b) => (b.onclick = () => { estado.historicoId = Number(b.dataset.hist); telaMeninas(); }));
   $('#removidas').onclick = modalMeninasRemovidas;
   $$('[data-rel]').forEach((b) => (b.onclick = () => { estado.meninaId = Number(b.dataset.rel); estado.meninaCaixa = caixaRef; telaMeninas(); }));
@@ -1631,16 +1744,16 @@ async function modalAcertarConta(m, depois) {
   const dona = ehDona();
   const el = abrirModal(`<h2>Acertar conta de ${esc(m.nome)}</h2>
     <p>Saldo agora: <b class="${saldo < 0 ? 'negativo' : ''}">${saldo < 0 ? 'ela deve ' + brl(-saldo) + ' à casa' : brl(saldo) + ' a receber'}</b></p>
-    <p class="rotulo">Nada aqui apaga a menina nem tira dinheiro da gaveta. Tudo fica no histórico dela. Para pagar em dinheiro, use "Pagar menina".</p>
+    <p class="rotulo">Nada aqui apaga a menina nem mexe na gaveta. Tudo fica no histórico dela. Para pagar a ela, use "Pagar menina"; para ela pagar o que deve, use "Receber pagamento".</p>
     <form id="f-div" class="cartao grade" style="margin-top:10px">
-      <h3 style="margin:0">Lançar dívida / consumo não pago</h3>
-      <p class="rotulo">Desconta do que ela tem a receber. Se passar, ela fica devendo e o valor sai das próximas noites.</p>
-      <label>O que ela está devendo<input name="descricao" placeholder="Ex.: 2 cervejas que ela consumiu, vale…" required></label>
+      <h3 style="margin:0">Lançar dívida (vale, multa…)</h3>
+      <p class="rotulo">Para comida e bebida, use "+ Lançar consumo" na lista. Desconta do que ela tem a receber. Se passar, ela fica devendo e o valor sai das próximas noites.</p>
+      <label>O que ela está devendo<input name="descricao" placeholder="Ex.: vale de R$ 50…" required></label>
       <label>Valor<input name="valor" placeholder="0,00" required></label>
       <div class="linha"><button class="btn primario">Lançar dívida</button></div>
     </form>
     ${dona ? `<form id="f-zerar" class="cartao grade" style="margin-top:10px">
-      <h3 style="margin:0">Zerar saldo</h3>
+      <h3 style="margin:0">${saldo < 0 ? 'Perdoar dívida (zerar)' : 'Zerar saldo'}</h3>
       <p class="rotulo">${saldo > 0 ? `Tira os ${brl(saldo)} a receber (ex.: já foi pago por fora, valor lançado errado).` : saldo < 0 ? `Perdoa a dívida de ${brl(-saldo)}.` : 'O saldo já está zerado.'} Dá para desfazer no histórico.</p>
       <label>Motivo<input name="motivo" placeholder="Ex.: pago por fora em 10/12" required ${saldo ? '' : 'disabled'}></label>
       <div class="linha"><button class="btn perigo" ${saldo ? '' : 'disabled'}>Zerar saldo</button></div>
@@ -1672,6 +1785,95 @@ async function modalAcertarConta(m, depois) {
   }); };
 }
 
+// Lançar consumo na conta da menina (salgado, miojo, bebida...): produto do cadastro ou item digitado.
+// Data e hora são automáticas. Vira débito no saldo dela.
+async function modalConsumoMenina(m, depois) {
+  if (!m) return;
+  const produtos = await api('listarProdutos');
+  const el = abrirModal(`<h2>Lançar consumo · ${esc(m.nome)} <span class="rotulo">${esc(m.codigo || '')}</span></h2>
+    <p class="rotulo">Data e hora são lançadas sozinhas (${new Date().toLocaleString('pt-BR')}). O valor desconta do que ela tem a receber; se passar, ela fica devendo.</p>
+    <form id="f" class="grade">
+      <label>Produto
+        <select name="produto_id">
+          ${produtos.map((p) => `<option value="${p.id}">${esc(p.nome)} · ${brl(p.preco)}${p.controla_estoque ? ` (estoque ${p.estoque})` : ''}</option>`).join('')}
+          <option value="">Outro (digitar o que foi e o valor)</option>
+        </select></label>
+      <div class="grade g2">
+        <label>Quantidade<input name="qtd" type="number" min="1" value="1" required></label>
+        <label id="l-valor" style="display:none">Valor de cada um<input name="valor" placeholder="0,00"></label>
+      </div>
+      <label id="l-desc">Observação (opcional)<input name="descricao" placeholder="Ex.: miojo de frango"></label>
+      <p>Total: <b id="tot">—</b></p>
+      <div class="linha"><button class="btn primario">Lançar consumo</button><button type="button" class="btn" id="cancela">Cancelar</button></div>
+    </form>`);
+  const f = $('#f', el);
+  const atualiza = () => {
+    const outro = !f.produto_id.value;
+    $('#l-valor', el).style.display = outro ? '' : 'none';
+    $('#l-desc', el).firstChild.textContent = outro ? 'O que ela consumiu' : 'Observação (opcional)';
+    f.descricao.required = outro;
+    const q = Math.max(0, Number(f.qtd.value) || 0);
+    let unit = 0;
+    if (outro) { try { unit = f.valor.value ? paraCentavos(f.valor.value) : 0; } catch { unit = 0; } } else unit = (produtos.find((p) => p.id === Number(f.produto_id.value)) || {}).preco || 0;
+    $('#tot', el).textContent = unit && q ? brl(unit * q) : '—';
+  };
+  f.produto_id.onchange = atualiza; f.qtd.oninput = atualiza; f.valor.oninput = atualiza;
+  atualiza();
+  $('#cancela', el).onclick = fecharModal;
+  f.onsubmit = (e) => { e.preventDefault(); tenta(async () => {
+    const d = form(f);
+    const outro = !d.produto_id;
+    await api('lancarConsumoMenina', {
+      menina_id: m.id, produto_id: outro ? null : Number(d.produto_id), qtd: Number(d.qtd),
+      valor: outro ? paraCentavos(d.valor) : undefined, descricao: d.descricao,
+    });
+    fecharModal();
+    aviso(`Consumo lançado na conta de ${m.nome}.`);
+    if (depois) depois();
+  }); };
+}
+
+// A menina paga à casa o que está devendo. Entra no caixa aberto como "Recebido de menina" (não é venda do bar).
+async function modalReceberMenina(m, depois) {
+  if (!m) return;
+  const divida = m.geral && m.geral.saldo < 0 ? -m.geral.saldo : 0;
+  if (!divida) return aviso(`${m.nome} não está devendo à casa.`, 'erro');
+  const el = abrirModal(`<h2>Receber pagamento de ${esc(m.nome)}</h2>
+    <p>Ela deve <b class="negativo">${brl(divida)}</b> à casa.</p>
+    <p class="rotulo">O valor entra no caixa aberto como "Recebido de menina" (não conta como venda do bar). Em dinheiro, entra na gaveta.</p>
+    <form id="f" class="grade">
+      <div class="grade g2">
+        <label>Valor recebido<input name="valor" value="${emReais(divida)}" required></label>
+        <label>Forma<select name="forma">${Object.entries(formasUI()).map(([k, n]) => `<option value="${k}">${n}</option>`).join('')}</select></label>
+      </div>
+      <label>Observação (opcional)<input name="obs"></label>
+      <div class="linha"><button class="btn primario">Confirmar recebimento</button><button type="button" class="btn" id="cancela">Cancelar</button></div>
+    </form>`);
+  $('#cancela', el).onclick = fecharModal;
+  $('#f', el).onsubmit = (e) => { e.preventDefault(); tenta(async () => {
+    const d = form(e.target);
+    const r = await api('receberPagamentoMenina', { menina_id: m.id, valor: paraCentavos(d.valor), forma: d.forma, obs: d.obs });
+    fecharModal();
+    aviso(r.saldo < 0 ? `Recebido. Ela ainda deve ${brl(-r.saldo)}.` : 'Recebido. A dívida dela foi quitada.');
+    if (depois) depois();
+  }); };
+}
+
+// Estornar um lançamento da conta da menina (fica riscado no histórico, com o motivo).
+function modalEstornarAjuste(id, depois) {
+  const el = abrirModal(`<h2>Estornar lançamento</h2><form id="f" class="grade">
+    <p class="rotulo">Nada é apagado: a linha fica riscada no histórico, com o motivo. Consumo de produto volta ao estoque; pagamento recebido sai do caixa.</p>
+    <label>Motivo<input name="motivo" required></label>
+    <div class="linha"><button class="btn perigo">Estornar</button><button type="button" class="btn" id="cancela">Cancelar</button></div></form>`);
+  $('#cancela', el).onclick = fecharModal;
+  $('#f', el).onsubmit = (e) => { e.preventDefault(); tenta(async () => {
+    await api('cancelarAjusteMenina', { id, motivo: form(e.target).motivo });
+    fecharModal();
+    aviso('Lançamento estornado.');
+    if (depois) depois();
+  }); };
+}
+
 async function modalMeninasRemovidas() {
   const lista = await api('listarMeninasArquivadas');
   const el = abrirModal(`<h2>Meninas removidas</h2>
@@ -1692,7 +1894,7 @@ async function modalMeninasRemovidas() {
 }
 
 // Histórico detalhado: o que aconteceu em cada dia, com PG, comissões, quartos, pagamentos, dívidas e acertos.
-const TIPO_HIST = { pg: 'PG (programa)', comissao: 'Comissão de bebida', quarto: 'Quarto', saida: 'Saída', pagamento: 'Pagamento a ela', divida: 'Dívida / consumo', credito: 'Crédito', acerto: 'Acerto' };
+const TIPO_HIST = { pg: 'PG (programa)', comissao: 'Comissão de bebida', quarto: 'Quarto', saida: 'Saída', pagamento: 'Pagamento a ela', divida: 'Dívida', consumo: 'Consumo', recebido: 'Ela pagou à casa', credito: 'Crédito', acerto: 'Acerto' };
 function diaBR(d) {
   const [a, m, dd] = d.split('-');
   const sem = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'][new Date(Number(a), Number(m) - 1, Number(dd)).getDay()];
@@ -1728,15 +1930,15 @@ async function telaHistoricoMenina(meninaId) {
       ${cartao('Comissões de bebida', brl(t.comissao))}
       ${cartao('Quartos / saídas', `${t.quartos} / ${t.saidas}`, `<div class="rotulo">Valor da casa: ${brl(t.quarto_valor)}</div>`)}
       ${cartao('Pago a ela no período', brl(t.pago))}
-      ${cartao('Dívidas / consumos', brl(t.dividas))}
+      ${cartao('Consumos e dívidas', brl(t.consumos + t.dividas), t.recebido ? `<div class="rotulo">Ela pagou à casa: ${brl(t.recebido)}</div>` : '')}
       ${cartao('Acertos e créditos', brl(t.acertos + t.creditos))}
       ${cartao('Saldo antes do período', saldoTxt(h.saldo_anterior))}
       ${cartao('Saldo hoje', saldoTxt(h.geral.saldo), '<div class="rotulo">Positivo = a casa deve a ela</div>')}
     </div>
     <div class="cartao" style="margin-top:14px"><h2>Resumo por dia</h2><table>
-      <tr><th>Dia</th><th class="d">PG</th><th class="d">Parte dela</th><th class="d">Comissões</th><th class="d">Quartos/saídas</th><th class="d">Dívidas</th><th class="d">Pago</th><th class="d">Acertos</th><th class="d">Saldo no fim do dia</th></tr>
+      <tr><th>Dia</th><th class="d">PG</th><th class="d">Parte dela</th><th class="d">Comissões</th><th class="d">Quartos/saídas</th><th class="d">Consumo/dívidas</th><th class="d">Pago</th><th class="d">Acertos</th><th class="d">Saldo no fim do dia</th></tr>
       ${h.dias.map((d) => `<tr><td><a href="#" data-dia="${d.dia}" style="color:inherit">${diaBR(d.dia)}</a></td><td class="d">${d.qtd_pg}</td><td class="d">${brl(d.pg)}</td><td class="d">${brl(d.comissao)}</td>
-        <td class="d">${d.quartos + d.saidas}</td><td class="d">${d.dividas ? brl(d.dividas) : '—'}</td><td class="d">${d.pago ? brl(d.pago) : '—'}</td>
+        <td class="d">${d.quartos + d.saidas}</td><td class="d">${d.dividas + d.consumos ? brl(d.dividas + d.consumos) : '—'}${d.recebido ? `<div class="rotulo">pagou ${brl(d.recebido)}</div>` : ''}</td><td class="d">${d.pago ? brl(d.pago) : '—'}</td>
         <td class="d">${d.acertos + d.creditos ? brl(d.acertos + d.creditos) : '—'}</td><td class="d"><b>${saldoTxt(d.saldo_acumulado)}</b></td></tr>`).join('') || '<tr><td colspan="9" class="rotulo">Nada neste período.</td></tr>'}
     </table></div>
     ${h.pendentes.length ? `<div class="cartao" style="margin-top:14px"><h2>Em comanda ainda aberta (cliente ainda não pagou)</h2>
@@ -1747,32 +1949,22 @@ async function telaHistoricoMenina(meninaId) {
     ${h.dias.slice().reverse().map((d) => `<div class="cartao" style="margin-top:14px" id="dia-${d.dia}"><h2>${diaBR(d.dia)}</h2><table>
       <tr><th>Horário</th><th>Tipo</th><th>Descrição</th><th>Comanda</th><th class="d">Cobrado</th><th>Responsável</th><th class="d">Saldo dela</th><th></th></tr>
       ${d.linhas.map((l) => `<tr ${l.cancelado ? 'style="text-decoration:line-through;opacity:.6"' : ''}><td>${hora(l.criado_em)}</td><td>${TIPO_HIST[l.tipo] || l.tipo}</td>
-        <td>${esc(l.descricao)}${l.cancelamento ? ` <span class="rotulo">(cancelado: ${esc(l.cancelamento.motivo || '')})</span>` : ''}</td><td>${esc(l.comanda_numero || '')}</td>
+        <td>${esc(l.descricao)}${l.cancelamento ? ` <span class="rotulo">(estornado por ${esc(l.cancelamento.por || '')} em ${dataHora(l.cancelamento.em)}: ${esc(l.cancelamento.motivo || '')})</span>` : ''}</td><td>${esc(l.comanda_numero || '')}</td>
         <td class="d">${l.valor_venda ? brl(l.valor_venda) : ''}</td><td>${esc(l.responsavel || '')}</td><td class="d">${valorLinha(l)}</td>
-        <td class="d">${dona && l.origem === 'ajuste' && !l.cancelado ? `<button class="btn peq" data-desfaz="${l.id}">Desfazer</button>` : ''}</td></tr>`).join('')}
+        <td class="d">${dona && l.origem === 'ajuste' && !l.cancelado ? `<button class="btn peq" data-desfaz="${l.id}">Estornar</button>` : ''}</td></tr>`).join('')}
     </table></div>`).join('')}`;
   $('#voltar').onclick = () => { estado.historicoId = null; estado.historicoPeriodo = null; telaMeninas(); };
   $('#f-per').onsubmit = (e) => { e.preventDefault(); estado.historicoPeriodo = form(e.target); telaMeninas(); };
   $$('[data-dia]').forEach((a) => (a.onclick = (e) => { e.preventDefault(); const x = document.getElementById('dia-' + a.dataset.dia); if (x) x.scrollIntoView(); }));
-  $$('[data-desfaz]').forEach((b) => (b.onclick = () => {
-    const el = abrirModal(`<h2>Desfazer lançamento</h2><form id="f" class="grade">
-      <label>Motivo<input name="motivo" required></label>
-      <div class="linha"><button class="btn primario">Desfazer</button><button type="button" class="btn" id="cancela">Cancelar</button></div></form>`);
-    $('#cancela', el).onclick = fecharModal;
-    $('#f', el).onsubmit = (e) => { e.preventDefault(); tenta(async () => {
-      await api('cancelarAjusteMenina', { id: Number(b.dataset.desfaz), motivo: form(e.target).motivo });
-      fecharModal();
-      aviso('Lançamento desfeito.');
-      telaMeninas();
-    }); };
-  }));
+  $$('[data-desfaz]').forEach((b) => (b.onclick = () => modalEstornarAjuste(Number(b.dataset.desfaz), telaMeninas)));
   $('#imprimir').onclick = () => tenta(() => imprimirHtml(`${cabecalhoImpressao()}
     <div class="c"><b>${esc(h.menina.nome)}</b>${h.menina.codigo ? ' · ' + esc(h.menina.codigo) : ''}<br>Histórico de ${per.de.split('-').reverse().join('/')} a ${per.ate.split('-').reverse().join('/')}</div><hr>
     <table><tr><td>Saldo anterior</td><td class="d">${h.saldo_anterior < 0 ? '-' : ''}${brl(Math.abs(h.saldo_anterior))}</td></tr></table><hr>
     ${h.dias.map((d) => `<div><b>${diaBR(d.dia)}</b></div><table>
       ${d.qtd_pg ? `<tr><td>PG (${d.qtd_pg})</td><td class="d">${brl(d.pg)}</td></tr>` : ''}
       ${d.comissao ? `<tr><td>Comissões</td><td class="d">${brl(d.comissao)}</td></tr>` : ''}
-      ${d.dividas ? `<tr><td>Dívidas</td><td class="d">-${brl(d.dividas)}</td></tr>` : ''}
+      ${d.dividas + d.consumos ? `<tr><td>Consumo/dívidas</td><td class="d">-${brl(d.dividas + d.consumos)}</td></tr>` : ''}
+      ${d.recebido ? `<tr><td>Pagou à casa</td><td class="d">${brl(d.recebido)}</td></tr>` : ''}
       ${d.pago ? `<tr><td>Pago</td><td class="d">-${brl(d.pago)}</td></tr>` : ''}
       ${d.acertos + d.creditos ? `<tr><td>Acertos</td><td class="d">${brl(d.acertos + d.creditos)}</td></tr>` : ''}
       <tr><td>Saldo</td><td class="d"><b>${d.saldo_acumulado < 0 ? '-' : ''}${brl(Math.abs(d.saldo_acumulado))}</b></td></tr></table>`).join('<hr>')}
@@ -1788,19 +1980,25 @@ async function telaExtratoMenina(meninaId, caixaId) {
   }
   const e = await api('extratoMenina', { menina_id: meninaId, caixa_id: cid });
   const fechado = e.caixa && e.caixa.status !== 'aberto';
+  const dona = ehDona();
+  // A gerente estorna só consumo e dívida do caixa aberto; a dona, qualquer lançamento.
+  const podeEstornar = (a) => !a.cancelado && (dona || (!fechado && ['consumo', 'divida'].includes(a.tipo)));
+  const ref = { id: e.menina.id, nome: e.menina.nome, codigo: e.menina.codigo, geral: e.geral };
   const f = e.filipeta;
   $('#tela').innerHTML = `
     <div class="linha entre">
       <div class="linha"><button class="btn" id="voltar">← Voltar</button><h1 style="margin:0">${esc(e.menina.nome)}</h1><span class="rotulo">${esc(e.menina.codigo || '')}</span></div>
       <div class="linha">
+        <button class="btn primario" id="x-consumo">+ Lançar consumo</button>
+        ${e.geral.saldo < 0 ? '<button class="btn" id="x-receber">Receber pagamento</button>' : ''}
         <label>Expediente<select id="sel-caixa">${caixas.map((c) => `<option value="${c.id}" ${c.id === cid ? 'selected' : ''}>#${c.id} · ${dataHora(c.aberto_em)}${c.status === 'aberto' ? ' (aberto)' : ''}</option>`).join('')}</select></label>
       </div>
     </div>
     <div class="grade g4" style="margin-top:14px">
-      ${cartao(`PG (${e.resumo.qtd_pg})`, brl(e.resumo.pg))}
-      ${cartao('Comissões de bebidas', brl(e.resumo.comissao))}
-      ${cartao('Total a receber (noite)', brl(e.resumo.total), e.resumo.pago ? `<div class="rotulo">Pago nesta noite: ${brl(e.resumo.pago)}</div>` : '')}
-      ${cartao('Saldo geral a receber', brl(e.geral.saldo), `<div class="rotulo">Todas as noites, já descontado o que foi pago</div>`)}
+      ${cartao('Entrou na noite', brl(e.resumo.total), `<div class="rotulo">PG (${e.resumo.qtd_pg}) ${brl(e.resumo.pg)} · comissões ${brl(e.resumo.comissao)}</div>`)}
+      ${cartao('Débitos da noite', e.resumo.debitos ? `<span class="negativo">${brl(e.resumo.debitos)}</span>` : brl(0), `<div class="rotulo">Consumo e dívidas lançados${e.resumo.recebido ? ` · ela pagou ${brl(e.resumo.recebido)}` : ''}</div>`)}
+      ${cartao('Saldo da noite', saldoTxt(e.resumo.saldo), e.resumo.pago ? `<div class="rotulo">Já descontado o pago nesta noite: ${brl(e.resumo.pago)}</div>` : '')}
+      ${cartao(e.geral.saldo < 0 ? 'Devendo à casa (geral)' : 'Saldo geral a receber', e.geral.saldo < 0 ? `<span class="negativo">${brl(-e.geral.saldo)}</span>` : brl(e.geral.saldo), `<div class="rotulo">Todas as noites, já descontado o que foi pago</div>`)}
     </div>
     <div class="cartao" style="margin-top:14px">
       <div class="linha entre"><h2 style="margin:0">Lançamentos em ordem de horário</h2>
@@ -1809,17 +2007,25 @@ async function telaExtratoMenina(meninaId, caixaId) {
           ${f && f.status !== 'entregue' ? '<button class="btn" id="entregar">Marcar como entregue</button>' : ''}
         </div></div>
       <table style="margin-top:8px">
-        <tr><th>Horário</th><th>Tipo</th><th>Descrição</th><th>Pagamento</th><th>Responsável</th><th class="d">Valor a receber</th></tr>
+        <tr><th>Horário</th><th>Tipo</th><th>Descrição</th><th>Pagamento</th><th>Responsável</th><th class="d">Valor a receber</th><th></th></tr>
         ${e.lancamentos.map((l) => `<tr><td>${hora(l.criado_em)}</td><td>${l.tipo === 'pg' ? 'PG' : 'Comissão de bebida'}</td><td>${esc(l.descricao)} <span class="rotulo">· comanda ${esc(l.comanda_numero)} · op #${l.id}</span></td>
-          <td>${(l.formas || '').split(',').filter(Boolean).map((x) => FORMAS[x]).join(' + ')}</td><td>${esc(l.responsavel || '')}</td><td class="d">${brl(l.valor_menina)}</td></tr>`).join('') || '<tr><td colspan="6" class="rotulo">Nenhum lançamento neste expediente.</td></tr>'}
-        ${e.pagamentos.map((p) => `<tr><td>${hora(p.criado_em)}</td><td>Pagamento</td><td>${esc(p.descricao)} ${p.forma !== 'dinheiro' ? '<span class="rotulo">(outro meio)</span>' : ''}</td><td></td><td>${esc(p.responsavel || '')}</td><td class="d negativo">−${brl(p.valor)}</td></tr>`).join('')}
-        ${(e.ajustes || []).map((a) => `<tr><td>${hora(a.criado_em)}</td><td>${a.tipo === 'divida' ? 'Dívida / consumo' : a.tipo === 'credito' ? 'Crédito' : 'Acerto'}</td><td>${esc(a.descricao)}</td><td></td><td>${esc(a.responsavel || '')}</td><td class="d ${a.valor < 0 ? 'negativo' : ''}">${a.valor < 0 ? '−' : ''}${brl(Math.abs(a.valor))}</td></tr>`).join('')}
+          <td>${(l.formas || '').split(',').filter(Boolean).map((x) => FORMAS[x]).join(' + ')}</td><td>${esc(l.responsavel || '')}</td><td class="d">${brl(l.valor_menina)}</td><td></td></tr>`).join('')}
+        ${!e.lancamentos.length && !e.pagamentos.length && !(e.ajustes || []).length ? '<tr><td colspan="7" class="rotulo">Nenhum lançamento neste expediente.</td></tr>' : ''}
+        ${e.pagamentos.map((p) => `<tr><td>${hora(p.criado_em)}</td><td>Pagamento</td><td>${esc(p.descricao)} ${p.forma !== 'dinheiro' ? '<span class="rotulo">(outro meio)</span>' : ''}</td><td></td><td>${esc(p.responsavel || '')}</td><td class="d negativo">−${brl(p.valor)}</td><td></td></tr>`).join('')}
+        ${(e.ajustes || []).map((a) => `<tr ${a.cancelado ? 'style="text-decoration:line-through;opacity:.6"' : ''}><td>${hora(a.criado_em)}</td><td>${TIPO_HIST[a.tipo] || a.tipo}</td>
+          <td>${esc(a.descricao)}${a.cancelado ? ` <span class="rotulo">(estornado por ${esc(a.cancelado_por_nome || '')} em ${dataHora(a.cancelado_em)}: ${esc(a.cancel_motivo || '')})</span>` : ''}</td>
+          <td>${a.forma ? FORMAS[a.forma] || '' : ''}</td><td>${esc(a.responsavel || '')}</td><td class="d ${a.valor < 0 ? 'negativo' : ''}">${a.valor < 0 ? '−' : '+'}${brl(Math.abs(a.valor))}</td>
+          <td class="d">${podeEstornar(a) ? `<button class="btn peq" data-estorno="${a.id}">Estornar</button>` : ''}</td></tr>`).join('')}
       </table>
       ${f ? `<p class="rotulo" style="margin-top:10px">Filipeta: ${f.status === 'entregue'
         ? `entregue em ${dataHora(f.entregue_em)} por ${esc(f.entregue_por_nome || '')}${f.ciencia ? ', com ciência da menina' : ''}`
         : 'pendente de entrega'}${f.impressoes ? ` · impressa ${f.impressoes}x (última ${dataHora(f.impressa_em)})` : ''}</p>` : ''}
     </div>`;
   $('#voltar').onclick = () => { estado.meninaId = null; estado.meninaCaixa = null; telaMeninas(); };
+  $('#x-consumo').onclick = () => modalConsumoMenina(ref, telaMeninas);
+  const xr = $('#x-receber');
+  if (xr) xr.onclick = () => modalReceberMenina(ref, telaMeninas);
+  $$('[data-estorno]').forEach((b) => (b.onclick = () => modalEstornarAjuste(Number(b.dataset.estorno), telaMeninas)));
   $('#sel-caixa').onchange = (ev) => { estado.meninaCaixa = Number(ev.target.value); telaMeninas(); };
   const imp = $('#imp-fil');
   if (imp) imp.onclick = () => tenta(async () => {
@@ -1859,7 +2065,10 @@ function imprimirFilipeta(e) {
       <tr><td>Total de PG (${e.resumo.qtd_pg})</td><td class="d">${brl(e.resumo.pg)}</td></tr>
       <tr><td>Total de comissões</td><td class="d">${brl(e.resumo.comissao)}</td></tr>
       <tr><td><b>TOTAL A RECEBER</b></td><td class="d"><b>${brl(e.resumo.total)}</b></td></tr>
-      ${e.resumo.pago ? `<tr><td>Já pago</td><td class="d">-${brl(e.resumo.pago)}</td></tr><tr><td><b>SALDO</b></td><td class="d"><b>${brl(e.resumo.saldo)}</b></td></tr>` : ''}
+      ${e.resumo.debitos ? `<tr><td>Consumo/dívidas</td><td class="d">-${brl(e.resumo.debitos)}</td></tr>` : ''}
+      ${e.resumo.recebido ? `<tr><td>Pagou à casa</td><td class="d">${brl(e.resumo.recebido)}</td></tr>` : ''}
+      ${e.resumo.pago ? `<tr><td>Já pago</td><td class="d">-${brl(e.resumo.pago)}</td></tr>` : ''}
+      ${e.resumo.pago || e.resumo.ajustes ? `<tr><td><b>SALDO</b></td><td class="d"><b>${e.resumo.saldo < 0 ? '-' : ''}${brl(Math.abs(e.resumo.saldo))}</b></td></tr>` : ''}
     </table><hr>
     <div>Impresso em ${new Date().toLocaleString('pt-BR')}</div><br>
     <div>Assinatura: ______________________</div>`);
@@ -1937,6 +2146,7 @@ async function telaRelatorios() {
         <div class="cartao"><h2>Faturamento do estabelecimento</h2><table>
           <tr><td>BAR</td><td class="d">${brl(r.bar)}</td></tr><tr><td>QUARTO/SAÍDA</td><td class="d">${brl(r.quarto)}</td></tr>
           ${r.taxa ? `<tr><td>Taxa de serviço</td><td class="d">${brl(r.taxa)}</td></tr>` : ''}
+          ${r.acrescimo ? `<tr><td>Acréscimo Pix/cartão</td><td class="d">${brl(r.acrescimo)}</td></tr>` : ''}
           <tr><td><b>TOTAL DA CASA</b></td><td class="d"><b>${brl(r.casa)}</b></td></tr></table>
           <h3 style="margin-top:12px">Valores das meninas</h3><table>
           <tr><td>PG</td><td class="d">${brl(r.pg)}</td></tr><tr><td>Comissões de bebidas</td><td class="d">${brl(r.meninasTotal.comissao)}</td></tr></table>
@@ -2080,14 +2290,19 @@ async function telaConfig() {
           <div class="grade"><button type="button" class="btn" id="logo-escolher">Escolher logotipo</button><button type="button" class="btn peq perigo" id="logo-tirar">Remover</button></div></div>
       </div>
       <div class="cartao grade">
-        <h2>Porcentagens (somente registro)</h2>
-        <p class="rotulo">Valem para tudo o que foi pago (bebida, quarto e PG). Ficam guardadas à parte para consulta no relatório. Não mudam o valor cobrado e não entram no caixa.</p>
+        <h2>Porcentagens por forma de pagamento</h2>
+        <p class="rotulo">Valem para tudo o que foi pago (bebida, quarto e PG). Ficam guardadas à parte para consulta no relatório de porcentagens.</p>
         <div class="grade g2">
           ${c.pix_ativo === '1' ? `<label>Pix (%)<input name="perc_pix" value="${esc(c.perc_pix)}"></label>` : ''}
           <label>Débito (%)<input name="perc_debito" value="${esc(c.perc_debito)}"></label>
           <label>Crédito (%)<input name="perc_credito" value="${esc(c.perc_credito)}"></label>
           <label>Dinheiro (%)<input name="perc_dinheiro" value="${esc(c.perc_dinheiro)}"></label>
         </div>
+        <h3 style="margin:8px 0 0">Cobrar essa porcentagem do cliente?</h3>
+        <label class="check"><input type="radio" name="acr_modo" value="desligado" ${!['cliente', 'relatorio'].includes(c.acr_modo) ? 'checked' : ''}> Não cobrar (só registro, como antes)</label>
+        <label class="check"><input type="radio" name="acr_modo" value="cliente" ${c.acr_modo === 'cliente' ? 'checked' : ''}> Cobrar do cliente e NÃO mostrar no relatório</label>
+        <label class="check"><input type="radio" name="acr_modo" value="relatorio" ${c.acr_modo === 'relatorio' ? 'checked' : ''}> Cobrar do cliente e mostrar no relatório (entra no faturamento da casa)</label>
+        <p class="rotulo">Quando cobra, a comanda é paga numa forma só e a porcentagem da forma escolhida é somada ao total, em cima da comanda inteira (com taxa de serviço, se tiver). Ex.: comanda de R$ 100 no crédito com 30% = R$ 130. Aparece na comanda e no comprovante impresso. Em "não mostrar no relatório", o dinheiro entra no caixa, mas fica fora do faturamento e dos relatórios.</p>
       </div>
       <div class="cartao grade">
         <h2>Taxa de serviço (porcentagem do cliente)</h2>

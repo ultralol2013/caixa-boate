@@ -99,7 +99,7 @@ function desenhar(d) {
   const itens = a ? [
     ...a.lancamentos.map((l) => ({ t: l.criado_em, html: `<div><span class="tag ${l.tipo === 'pg' ? 'pg' : 'com'}">${l.tipo === 'pg' ? 'PG' : 'Comissão'}</span>${esc(l.tipo === 'pg' ? '' : l.descricao.replace('Comissão de bebida: ', ''))}<div class="rotulo">${hora(l.criado_em)}</div></div><b>${brl(l.valor)}</b>` })),
     ...a.pagamentos.map((p) => ({ t: p.criado_em, html: `<div><span class="tag pag">Recebido</span><div class="rotulo">${hora(p.criado_em)}</div></div><b class="neg">−${brl(p.valor)}</b>` })),
-    ...(a.ajustes || []).map((x) => ({ t: x.criado_em, html: `<div><span class="tag aj">${x.tipo === 'divida' ? 'Dívida' : x.tipo === 'credito' ? 'Crédito' : 'Acerto'}</span>${esc(x.descricao)}<div class="rotulo">${hora(x.criado_em)}</div></div><b>${x.valor < 0 ? '−' : ''}${brl(Math.abs(x.valor))}</b>` })),
+    ...(a.ajustes || []).filter((x) => !x.cancelado).map((x) => ({ t: x.criado_em, html: `<div><span class="tag aj">${({ divida: 'Dívida', consumo: 'Consumo', credito: 'Crédito', recebido: 'Você pagou' })[x.tipo] || 'Acerto'}</span>${esc(x.descricao)}<div class="rotulo">${hora(x.criado_em)}</div></div><b>${x.valor < 0 ? '−' : ''}${brl(Math.abs(x.valor))}</b>` })),
   ].sort((x, y) => x.t.localeCompare(y.t)) : [];
   const aberto = a && a.caixa && a.caixa.status === 'aberto';
   app.innerHTML = `${cabecalho()}

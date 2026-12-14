@@ -1,0 +1,33 @@
+name: Gerar instalador (sem publicar)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - 'claude/**'
+
+permissions:
+  contents: read
+
+jobs:
+  instalador:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Instalar dependências
+        run: npm install
+      - name: Testes
+        run: npm test
+      - name: Gerar instalador (não publica nada)
+        run: npx electron-builder --win --publish never
+      - name: Guardar o instalador
+        uses: actions/upload-artifact@v4
+        with:
+          name: instalador
+          path: |
+            dist/*.exe
+            dist/*.blockmap
+          retention-days: 30

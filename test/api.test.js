@@ -1207,6 +1207,169 @@ function comoDona(api) {
     assert.strictEqual(api.fecharComanda({ comanda_id: z.id, recebimentos: [{ categoria: 'pg', forma: 'dinheiro', valor: 10000 }] }).status, 'fechada');
   });
 
+  await teste('acréscimo da forma de pagamento: cobrado do cliente, comprovante e fora do relatório (só cliente)', async () => {
+    const { api, cerveja, ana } = await novoSistema();
+    // desligado por padrão: nada muda
+    comoGerente(api);
+    api.abrirCaixa({ valor_inicial: 0 });
+    let c = api.abrirComanda({ numero: '1' });
+    assert.strictEqual(c.acr_modo, 'desligado');
+    api.adicionarProduto({ comanda_id: c.id, produto_id: cerveja, qtd: 1 });
+    assert.throws(() => api.fecharComanda({ comanda_id: c.id, recebimentos: [
+      { categoria: 'bar', forma: 'pix', valor: 1500 }, { categoria: 'acrescimo', forma: 'pix', valor: 150 }] }), /desligado/);
+    assert.strictEqual(api.fecharComanda({ comanda_id: c.id, recebimentos: [{ categoria: 'bar', forma: 'pix', valor: 1500 }] }).total, 1500);
+
+    comoDona(api);
+    assert.throws(() => api.salvarConfiguracao({ acr_modo: 'qualquer' }), /inválida/);
+    api.salvarConfiguracao({ acr_modo: 'cliente', perc_pix: 10, perc_debito: 20, perc_credito: 30, perc_dinheiro: 0 });
+    comoGerente(api);
+    c = api.abrirComanda({ numero: '2' });
+    semCamposDaDona(c);
+    assert.deepStrictEqual(c.acr_percs.find((p) => p.forma === 'credito'), { forma: 'credito', perc: 30 });
+    api.adicionarProduto({ comanda_id: c.id, produto_id: cerveja, qtd: 2 });
+    api.lancarPGQuarto({ comanda_id: c.id, menina_id: ana, valor_pg: 10000 });
+    // a comanda inteira numa forma só
+    assert.throws(() => api.fecharComanda({ comanda_id: c.id, recebimentos: [
+      { categoria: 'bar', forma: 'pix', valor: 3000 }, { categoria: 'pg', forma: 'credito', valor: 10000 }] }), /forma só/);
+    // sem o acréscimo, não fecha
+    assert.throws(() => api.fecharComanda({ comanda_id: c.id, recebimentos: [
+      { categoria: 'bar', forma: 'credito', valor: 3000 }, { categoria: 'pg', forma: 'credito', valor: 10000 }] }), /ACRÉSCIMO/);
+    const f = api.fecharComanda({ comanda_id: c.id, recebimentos: [
+      { categoria: 'bar', forma: 'credito', valor: 3000 }, { categoria: 'pg', forma: 'credito', valor: 10000 },
+      { categoria: 'acrescimo', forma: 'credito', valor: 3900 }] });
+    semCamposDaDona(f);
+    assert.strictEqual(f.acrescimo, 3900);
+    assert.strictEqual(f.acr_forma, 'credito');
+    assert.strictEqual(f.acr_perc, 30);
+    assert.strictEqual(f.total, 16900);
+    // em dinheiro (0%) fecha sem acréscimo
+    const d = api.abrirComanda({ numero: '3' });
+    api.adicionarProduto({ comanda_id: d.id, produto_id: cerveja, qtd: 1 });
+    assert.strictEqual(api.fecharComanda({ comanda_id: d.id, recebimentos: [{ categoria: 'bar', forma: 'dinheiro', valor: 1500 }] }).total, 1500);
+
+    const cx = api.caixaAtual();
+    semCamposDaDona(cx);
+    assert.strictEqual(cx.totais.acrescimo_cliente, 3900);
+    assert.strictEqual(cx.totais.casa, 1500 + 3000 + 1500); // só o cliente: fora do faturamento
+    assert.strictEqual(cx.totais.total, 1500 + 16900 + 1500);
+    comoDona(api);
+    const de = new Date(Date.now() - 86400000).toISOString();
+    const ate = new Date(Date.now() + 86400000).toISOString();
+    const r = api.relatorio({ de, ate });
+    assert.strictEqual(r.acrescimo, 0);
+    assert.strictEqual(r.total, 1500 + 13000 + 1500);
+    // as porcentagens de registro da dona não incidem sobre o próprio acréscimo
+    const pr = api.relatorioPorcentagens({ de, ate });
+    assert.ok(!pr.linhas.some((l) => l.categoria.startsWith('acrescimo')));
+    // a forma não pode ser trocada depois numa comanda com acréscimo
+    const rec = api.comanda(c.id).recebimentos[0];
+    assert.throws(() => api.corrigirRecebimento({ recebimento_id: rec.id, forma: 'pix', motivo: 'x' }), /acréscimo/);
+  });
+
+  await teste('acréscimo da forma de pagamento: no relatório, com taxa de serviço e no programa pago antes', async () => {
+    const { api, cerveja, ana } = await novoSistema();
+    api.salvarConfiguracao({ acr_modo: 'relatorio', perc_pix: 10, taxa_modo: 'relatorio', taxa_perc: 10, taxa_base: 'tudo' });
+    comoGerente(api);
+    api.abrirCaixa({ valor_inicial: 0 });
+    const c = api.abrirComanda({ numero: '1' });
+    api.adicionarProduto({ comanda_id: c.id, produto_id: cerveja, qtd: 2 });
+    api.lancarPGQuarto({ comanda_id: c.id, menina_id: ana, valor_pg: 10000 });
+    // programa pago antes no Pix: 10000 + taxa 1000 = 11000, acréscimo 10% = 1100
+    const pp = api.pagarPrograma({ comanda_id: c.id, recebimentos: [
+      { categoria: 'pg', forma: 'pix', valor: 10000 }, { categoria: 'taxa', forma: 'pix', valor: 1000 },
+      { categoria: 'acrescimo', forma: 'pix', valor: 1100 }] });
+    assert.strictEqual(pp.pago.total, 12100);
+    assert.strictEqual(pp.pago.acrescimo, 1100);
+    // bebida: 3000 + taxa 300 = 3300; acréscimo 330
+    const f = api.fecharComanda({ comanda_id: c.id, recebimentos: [
+      { categoria: 'bar', forma: 'pix', valor: 3000 }, { categoria: 'taxa', forma: 'pix', valor: 300 },
+      { categoria: 'acrescimo', forma: 'pix', valor: 330 }] });
+    assert.strictEqual(f.total, 3630);
+    const t = api.caixaAtual().totais;
+    assert.strictEqual(t.acrescimo, 1430);
+    assert.strictEqual(t.casa, 3000 + 1300 + 1430);
+    comoDona(api);
+    const r = api.relatorio({ de: new Date(Date.now() - 86400000).toISOString(), ate: new Date(Date.now() + 86400000).toISOString() });
+    assert.strictEqual(r.acrescimo, 1430);
+    assert.strictEqual(r.casa, 3000 + 1300 + 1430);
+  });
+
+  await teste('meninas: código escolhido, único e busca pelo código', async () => {
+    const { api, ana } = await novoSistema();
+    assert.strictEqual(api.listarMeninas().find((m) => m.id === ana).codigo, 'M001');
+    const bia = api.salvarMenina({ nome: 'Bia', codigo: ' m002 ' });
+    assert.strictEqual(api.listarMeninas().find((m) => m.id === bia).codigo, 'M002');
+    assert.throws(() => api.salvarMenina({ nome: 'Cris', codigo: 'm001' }), /já é de Ana/);
+    assert.throws(() => api.salvarMenina({ nome: 'Cris', codigo: 'com espaço' }), /Código inválido/);
+    // automático pula um código já escolhido: Duda (cadastro 3) pega M004; Eva (cadastro 4) seria M004 e vai para M005
+    api.salvarMenina({ nome: 'Duda', codigo: 'M004' });
+    const eva = api.salvarMenina({ nome: 'Eva' });
+    assert.strictEqual(api.listarMeninas().find((m) => m.id === eva).codigo, 'M005');
+    // trocar o código; deixar vazio mantém o atual
+    api.salvarMenina({ id: ana, nome: 'Ana', codigo: '101' });
+    api.salvarMenina({ id: ana, nome: 'Ana Paula' });
+    assert.strictEqual(api.listarMeninas().find((m) => m.id === ana).codigo, '101');
+  });
+
+  await teste('meninas: consumo, receber pagamento da dívida e estorno sem perder o histórico', async () => {
+    const { api, cerveja, ana } = await novoSistema();
+    comoGerente(api);
+    api.abrirCaixa({ valor_inicial: 10000 });
+    const estoque = () => api.listarProdutos().find((p) => p.id === cerveja).estoque;
+    // consumo de produto: preço do cadastro e baixa no estoque
+    const c1 = api.lancarConsumoMenina({ menina_id: ana, produto_id: cerveja, qtd: 2 });
+    assert.strictEqual(c1.saldo, -3000);
+    assert.strictEqual(estoque(), 22);
+    // consumo digitado (miojo)
+    assert.throws(() => api.lancarConsumoMenina({ menina_id: ana, valor: 800 }), /consumiu/);
+    const c2 = api.lancarConsumoMenina({ menina_id: ana, valor: 800, descricao: 'Miojo' });
+    assert.strictEqual(c2.saldo, -3800);
+    // entrou no dia (PG) e a lista mostra o saldo
+    const c = api.abrirComanda({ numero: '1' });
+    api.lancarPGQuarto({ comanda_id: c.id, menina_id: ana, valor_pg: 2000 });
+    api.fecharComanda({ comanda_id: c.id, recebimentos: [{ categoria: 'pg', forma: 'dinheiro', valor: 2000 }] });
+    const linha = api.resumoMeninas().find((m) => m.id === ana);
+    assert.strictEqual(linha.noite.total, 2000);
+    assert.strictEqual(linha.geral.saldo, -1800);
+    let e = api.extratoMenina({ menina_id: ana, caixa_id: c.caixa_id });
+    assert.strictEqual(e.resumo.debitos, 3800);
+    assert.strictEqual(e.resumo.saldo, -1800);
+    // receber: não passa da dívida; em dinheiro entra no esperado como "recebido de menina", não como venda
+    assert.throws(() => api.receberPagamentoMenina({ menina_id: ana, valor: 5000, forma: 'dinheiro' }), /maior que a dívida/);
+    const rec = api.receberPagamentoMenina({ menina_id: ana, valor: 1000, forma: 'dinheiro' });
+    assert.strictEqual(rec.saldo, -800);
+    let cx = api.caixaAtual();
+    assert.strictEqual(cx.totalRecebidoMeninas, 1000);
+    assert.strictEqual(cx.totais.bar, 0);
+    // gerente estorna consumo do caixa aberto (volta ao estoque), mas não o pagamento recebido
+    assert.throws(() => api.cancelarAjusteMenina({ id: rec.ajuste_id, motivo: 'x' }), /dona/);
+    api.cancelarAjusteMenina({ id: c1.ajuste_id, motivo: 'lançado na menina errada' });
+    assert.strictEqual(estoque(), 24);
+    assert.strictEqual(api.resumoMeninas().find((m) => m.id === ana).geral.saldo, 2200);
+    e = api.extratoMenina({ menina_id: ana, caixa_id: c.caixa_id });
+    const riscado = e.ajustes.find((a) => a.id === c1.ajuste_id);
+    assert.strictEqual(riscado.cancelado, 1);
+    assert.strictEqual(riscado.cancel_motivo, 'lançado na menina errada');
+    assert.strictEqual(e.resumo.debitos, 800);
+    // sem dívida, não recebe
+    assert.throws(() => api.receberPagamentoMenina({ menina_id: ana, valor: 100 }), /não está devendo/);
+
+    comoDona(api);
+    assert.strictEqual(api.caixaAtual().dona.esperado, 10000 + 2000 + 1000);
+    // o movimento do recebimento só se desfaz pelo estorno (que também tira do caixa)
+    const mov = api.caixaAtual().movimentos.find((m) => m.tipo === 'recebimento_menina');
+    assert.throws(() => api.corrigirRetirada({ movimento_id: mov.id, cancelar: true, motivo: 'x' }), /Estornar/);
+    api.estornarLancamentoMenina({ id: rec.ajuste_id, motivo: 'pagou com nota falsa' });
+    cx = api.caixaAtual();
+    assert.strictEqual(cx.dona.esperado, 10000 + 2000);
+    assert.strictEqual(cx.totalRecebidoMeninas, 0);
+    const h = api.historicoMenina({ menina_id: ana, de: new Date(Date.now() - 86400000).toISOString(), ate: new Date(Date.now() + 86400000).toISOString() });
+    assert.strictEqual(h.totais.consumos, 800);
+    assert.strictEqual(h.totais.recebido, 0);
+    assert.strictEqual(h.dias[0].linhas.filter((l) => l.cancelado).length, 2);
+    assert.strictEqual(h.geral.saldo, 1200);
+  });
+
   if (falhas) {
     console.log(`\n${falhas} teste(s) falharam.`);
     process.exit(1);

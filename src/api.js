@@ -11,7 +11,7 @@ const SUPORTE = require('./suporte');
 const FORMAS = ['dinheiro', 'pix', 'debito', 'credito'];
 // BAR e QUARTO são o faturamento da casa. PG é das meninas: passa pelo caixa, mas não é receita da casa.
 const CATEGORIAS = ['bar', 'quarto', 'pg'];
-const NOME_CAT = { bar: 'BAR', quarto: 'QUARTO/SAÍDA', pg: 'PG', taxa: 'TAXA DE SERVIÇO' };
+const NOME_CAT = { bar: 'BAR', quarto: 'QUARTO/SAÍDA', pg: 'PG', taxa: 'TAXA DE SERVIÇO', acrescimo: 'ACRÉSCIMO DO PAGAMENTO' };
 // Taxa de serviço (porcentagem cobrada do cliente em cima da comanda). A dona escolhe o modo:
 //  - 'desligada': não cobra.
 //  - 'cliente':   cobra do cliente e mostra só para ele (comanda/comprovante). Fica FORA do relatório e do
@@ -21,8 +21,15 @@ const NOME_CAT = { bar: 'BAR', quarto: 'QUARTO/SAÍDA', pg: 'PG', taxa: 'TAXA DE
 const TAXA_MODOS = ['desligada', 'cliente', 'relatorio'];
 // Sobre o que a taxa é calculada.
 const TAXA_BASES = { bar: ['bar'], casa: ['bar', 'quarto'], tudo: ['bar', 'quarto', 'pg'] };
+// Acréscimo da forma de pagamento: a porcentagem de cada forma (perc_pix, perc_debito, perc_credito, perc_dinheiro)
+// cobrada do cliente em cima da comanda inteira, numa forma só. A dona escolhe o modo:
+//  - 'desligado': não cobra (as porcentagens ficam só para consulta da dona, como antes).
+//  - 'cliente':   cobra do cliente, sai na comanda e no comprovante, mas fica FORA do relatório e do faturamento.
+//                 O dinheiro entra no caixa. Gravado nos recebimentos com a categoria 'acrescimo_cliente'.
+//  - 'relatorio': cobra do cliente e entra no relatório e no faturamento da casa (categoria 'acrescimo').
+const ACR_MODOS = ['desligado', 'cliente', 'relatorio'];
 // Todas as categorias que podem aparecer nos recebimentos.
-const CATS_RECEB = [...CATEGORIAS, 'taxa', 'taxa_cliente'];
+const CATS_RECEB = [...CATEGORIAS, 'taxa', 'taxa_cliente', 'acrescimo', 'acrescimo_cliente'];
 // QUARTO: a menina vai a um quarto da casa. SAÍDA: sai com o cliente para a rua. Mesma categoria financeira.
 const TIPOS_QUARTO = { quarto: 'Quarto', saida: 'Saída' };
 const CATEGORIAS_RETIRADA = ['Música', 'Compra de produtos', 'Despesas para clientes', 'Pequenas despesas', 'Outras'];
@@ -36,6 +43,8 @@ const CONFIG_PADRAO = {
   perc_pix: '10',
   perc_debito: '20',
   perc_credito: '30',
+  // Cobrar do cliente a porcentagem da forma de pagamento (veja ACR_MODOS). Desligado por padrão.
+  acr_modo: 'desligado',
   quarto_valor_padrao: '0',
   pix_ativo: '1', // Pix ligado por padrão (a dona pode desligar em Configurações)
   // Taxa de serviço cobrada do cliente (veja TAXA_MODOS). Desligada por padrão.
@@ -295,7 +304,10 @@ class Api {
         if (!['58', '80'].includes(String(v))) throw new Error('Largura do papel inválida (use 58 ou 80 mm).');
         limpo[k] = String(v);
       }
-      else if (k === 'taxa_modo') {
+      else if (k === 'acr_modo') {
+        if (!ACR_MODOS.includes(v)) throw new Error('Opção do acréscimo da forma de pagamento inválida.');
+        limpo[k] = v;
+      } else if (k === 'taxa_modo') {
         if (!TAXA_MODOS.includes(v)) throw new Error('Opção da taxa de serviço inválida.');
         limpo[k] = v;
       } else if (k === 'taxa_base') {
@@ -333,6 +345,14 @@ class Api {
     const c = this._config();
     const modo = TAXA_MODOS.includes(c.taxa_modo) ? c.taxa_modo : 'desligada';
     return { modo, perc: modo === 'desligada' ? 0 : Number(c.taxa_perc || 0), base: c.taxa_base in TAXA_BASES ? c.taxa_base : 'tudo' };
+  }
+
+  // Acréscimo da forma de pagamento. percs vem como lista para não mandar chaves com nome de forma à gerente.
+  _acrConfig() {
+    const c = this._config();
+    const modo = ACR_MODOS.includes(c.acr_modo) ? c.acr_modo : 'desligado';
+    const pcs = this._percentuais();
+    return { modo, percs: this.formasAtivas().map((f) => ({ forma: f, perc: modo === 'desligado' ? 0 : pcs[f] })) };
   }
 
   _percentuais() {
@@ -406,6 +426,14 @@ class Api {
       if (this.db.get('SELECT id FROM meninas WHERE cpf = ? AND id != ? AND excluida = 0', [cpf, m.id || 0])) throw new Error('Já existe uma menina com esse CPF.');
     }
     const ativo = m.ativo === false || m.ativo === 0 ? 0 : 1;
+    // Código de cadastro: a pessoa pode escolher (ex.: 101, ANA, M015). Vazio = automático (M + número).
+    // É único entre todas as meninas, até as removidas, porque o histórico delas continua guardado.
+    let codigo = String(m.codigo ?? '').trim().toUpperCase();
+    if (codigo) {
+      if (!/^[A-Z0-9-]{1,12}$/.test(codigo)) throw new Error('Código inválido. Use até 12 letras, números ou hífen, sem espaços.');
+      const dono = this.db.get('SELECT nome, excluida FROM meninas WHERE UPPER(codigo) = ? AND id != ?', [codigo, m.id || 0]);
+      if (dono) throw new Error(`O código ${codigo} já é de ${dono.nome}${dono.excluida ? ' (removida)' : ''}.`);
+    }
     const senha = String(m.senha_painel || '');
     if (senha && senha.length < 4) throw new Error('A senha do painel precisa ter pelo menos 4 caracteres.');
     const salvarSenha = (id) => {
@@ -416,17 +444,24 @@ class Api {
       if (m.id) {
         const antes = this.db.get('SELECT * FROM meninas WHERE id = ? AND excluida = 0', [m.id]);
         if (!antes) throw new Error('Menina não encontrada.');
-        this.db.run('UPDATE meninas SET nome=?, cpf=?, obs=?, ativo=? WHERE id=?', [nome, cpf, String(m.obs || ''), ativo, m.id]);
+        const novoCodigo = codigo || antes.codigo;
+        this.db.run('UPDATE meninas SET nome=?, cpf=?, obs=?, ativo=?, codigo=? WHERE id=?', [nome, cpf, String(m.obs || ''), ativo, novoCodigo, m.id]);
         salvarSenha(m.id);
         this._audit('alterar_menina', 'menina', m.id, {
-          antes: { nome: antes.nome, cpf: antes.cpf, ativo: antes.ativo },
-          depois: { nome, cpf, ativo },
+          antes: { nome: antes.nome, cpf: antes.cpf, ativo: antes.ativo, codigo: antes.codigo },
+          depois: { nome, cpf, ativo, codigo: novoCodigo },
           senha_painel: senha ? 'alterada' : m.remover_senha ? 'removida' : undefined,
         });
         return m.id;
       }
       const id = this.db.run('INSERT INTO meninas (nome, cpf, obs, ativo) VALUES (?,?,?,?)', [nome, cpf, String(m.obs || ''), ativo]);
-      const codigo = 'M' + String(id).padStart(3, '0');
+      if (!codigo) {
+        // Automático: M + número do cadastro; se alguém já escolheu esse código, tenta o próximo número.
+        for (let n = id; ; n++) {
+          codigo = 'M' + String(n).padStart(3, '0');
+          if (!this.db.get('SELECT id FROM meninas WHERE UPPER(codigo) = ? AND id != ?', [codigo, id])) break;
+        }
+      }
       this.db.run('UPDATE meninas SET codigo = ? WHERE id = ?', [codigo, id]);
       salvarSenha(id);
       this._audit('criar_menina', 'menina', id, { nome, cpf, codigo });
@@ -669,7 +704,7 @@ class Api {
 
   // Totais "neutros" que a gerente pode ver.
   _totaisCaixa(caixaId) {
-    const cat = { bar: 0, quarto: 0, pg: 0, taxa: 0, taxa_cliente: 0 };
+    const cat = { bar: 0, quarto: 0, pg: 0, taxa: 0, taxa_cliente: 0, acrescimo: 0, acrescimo_cliente: 0 };
     const forma = { dinheiro: 0, pix: 0, debito: 0, credito: 0 };
     const cruz = {};
     for (const c of CATS_RECEB) cruz[c] = { dinheiro: 0, pix: 0, debito: 0, credito: 0 };
@@ -690,9 +725,11 @@ class Api {
       pg: cat.pg,
       taxa: cat.taxa, // taxa de serviço que entra no faturamento
       taxa_cliente: cat.taxa_cliente, // taxa de serviço só do cliente: fora do faturamento, mas o dinheiro está no caixa
-      casa: cat.bar + cat.quarto + cat.taxa, // faturamento da casa
+      acrescimo: cat.acrescimo, // acréscimo da forma de pagamento que entra no faturamento
+      acrescimo_cliente: cat.acrescimo_cliente, // acréscimo só do cliente: fora do faturamento, mas está no caixa
+      casa: cat.bar + cat.quarto + cat.taxa + cat.acrescimo, // faturamento da casa
       // tudo o que foi recebido no balcão (bate com as formas de pagamento)
-      total: cat.bar + cat.quarto + cat.pg + cat.taxa + cat.taxa_cliente,
+      total: cat.bar + cat.quarto + cat.pg + cat.taxa + cat.taxa_cliente + cat.acrescimo + cat.acrescimo_cliente,
       cartao: forma.debito + forma.credito,
       debito: forma.debito,
       credito: forma.credito,
@@ -706,7 +743,8 @@ class Api {
   _esperado(caixaId) {
     const cx = this.db.get('SELECT valor_inicial FROM caixas WHERE id = ?', [caixaId]);
     const t = this._totaisCaixa(caixaId);
-    const mov = { retirada: 0, suprimento: 0, repasse: 0 };
+    // recebimento_menina: a menina pagou a dívida dela à casa (entra no caixa, não é venda do bar).
+    const mov = { retirada: 0, suprimento: 0, repasse: 0, recebimento_menina: 0 };
     for (const m of this.db.all(
       "SELECT tipo, SUM(valor) v FROM movimentos WHERE caixa_id = ? AND cancelado = 0 AND forma = 'dinheiro' GROUP BY tipo",
       [caixaId]
@@ -718,7 +756,7 @@ class Api {
       [caixaId]
     ).v;
     // Só o que saiu em espécie reduz o dinheiro esperado (pagamento por outro meio não mexe na gaveta).
-    return cx.valor_inicial + t.dinheiro + mov.suprimento - mov.retirada - mov.repasse - gerente;
+    return cx.valor_inicial + t.dinheiro + mov.suprimento + mov.recebimento_menina - mov.retirada - mov.repasse - gerente;
   }
 
   resumoCaixa(caixaId) {
@@ -746,6 +784,7 @@ class Api {
     const repasses = ativos.filter((m) => m.tipo === 'repasse');
     const totalRepasses = repasses.reduce((s, m) => s + m.valor, 0);
     const totalRepassesDinheiro = repasses.filter((m) => m.forma === 'dinheiro').reduce((s, m) => s + m.valor, 0);
+    const totalRecebidoMeninas = ativos.filter((m) => m.tipo === 'recebimento_menina').reduce((s, m) => s + m.valor, 0);
     const meninas = this.db.get(
       `SELECT COALESCE(SUM(CASE WHEN l.tipo='pg' THEN l.valor_menina END),0) pg,
               COALESCE(SUM(CASE WHEN l.tipo='comissao' THEN l.valor_menina END),0) comissao
@@ -778,7 +817,7 @@ class Api {
       obs: caixa.obs,
       totais: {
         bar: totais.bar, quarto: totais.quarto, quarto_locacao: totais.quarto_locacao, pg: totais.pg, casa: totais.casa, total: totais.total,
-        taxa: totais.taxa, taxa_cliente: totais.taxa_cliente,
+        taxa: totais.taxa, taxa_cliente: totais.taxa_cliente, acrescimo: totais.acrescimo, acrescimo_cliente: totais.acrescimo_cliente,
         cartao: totais.cartao, debito: totais.debito, credito: totais.credito, pix: totais.pix, eletronico: totais.eletronico,
       },
       movimentos,
@@ -786,6 +825,7 @@ class Api {
       totalSuprimentos,
       totalRepasses,
       totalRepassesDinheiro,
+      totalRecebidoMeninas,
       meninas: { pg: meninas.pg, comissao: meninas.comissao, total: meninas.pg + meninas.comissao, pago: totalRepasses },
       comandas: { abertas: comandas.abertas || 0, fechadas: comandas.fechadas || 0, canceladas: comandas.canceladas || 0 },
       conferido: caixa.status === 'conferido',
@@ -903,6 +943,7 @@ class Api {
     const m = texto(motivo, 'motivo da correção');
     const mov = this.db.get('SELECT * FROM movimentos WHERE id = ?', [movimento_id]);
     if (!mov) throw new Error('Movimento não encontrado.');
+    if (mov.tipo === 'recebimento_menina') throw new Error('Este valor foi recebido de uma menina. Para desfazer, use Estornar no extrato dela.');
     const depois = {
       valor: valor == null || valor === '' ? mov.valor : centavos(valor),
       categoria: mov.tipo === 'retirada' ? (categoria || mov.categoria) : mov.categoria,
@@ -927,9 +968,11 @@ class Api {
     this._exigeAdmin();
     const m = texto(motivo, 'motivo da correção');
     if (!this.formasAtivas().includes(forma)) throw new Error('Forma de pagamento inválida.');
-    const r = this.db.get('SELECT r.*, c.caixa_id FROM recebimentos r JOIN comandas c ON c.id = r.comanda_id WHERE r.id = ?', [recebimento_id]);
+    const r = this.db.get('SELECT r.*, c.caixa_id, c.acr_valor FROM recebimentos r JOIN comandas c ON c.id = r.comanda_id WHERE r.id = ?', [recebimento_id]);
     if (!r) throw new Error('Recebimento não encontrado.');
-    const pc = r.categoria === 'taxa_cliente' ? 0 : this._percentuais()[forma];
+    // O acréscimo cobrado depende da forma: trocar a forma depois mudaria o que o cliente devia ter pago.
+    if (r.acr_valor > 0) throw new Error('Esta comanda teve acréscimo da forma de pagamento. A forma não pode ser trocada depois.');
+    const pc = ['taxa_cliente', 'acrescimo', 'acrescimo_cliente'].includes(r.categoria) ? 0 : this._percentuais()[forma];
     this.db.tx(() => {
       this.db.run('UPDATE recebimentos SET forma = ?, perc_registro = ?, valor_porcentagem = ? WHERE id = ?', [
         forma, pc, Math.round((r.valor * pc) / 100), r.id,
@@ -1012,13 +1055,30 @@ class Api {
     } else {
       taxa = { taxa_modo: c.taxa_modo || 'desligada', taxa_perc: c.taxa_perc || 0, taxa_base: null, taxa_valor: c.taxa_valor || 0 };
     }
-    const r = { ...c, itens, recebimentos, bar, quarto, pg, subtotal, ...taxa, taxa: taxa.taxa_valor, total: subtotal + taxa.taxa_valor };
+    // Acréscimo da forma de pagamento: na comanda aberta vão as porcentagens de cada forma (a forma só é
+    // escolhida no fechamento); depois de fechada vale o que foi cobrado.
+    let acr;
+    if (c.status === 'aberta') {
+      acr = this._acrPrevia();
+    } else {
+      acr = { acr_modo: c.acr_modo || 'desligado', acr_forma: c.acr_forma || null, acr_perc: c.acr_perc || 0, acr_valor: c.acr_valor || 0 };
+    }
+    const r = {
+      ...c, itens, recebimentos, bar, quarto, pg, subtotal, ...taxa, taxa: taxa.taxa_valor, ...acr, acrescimo: acr.acr_valor,
+      total: subtotal + taxa.taxa_valor + acr.acr_valor,
+    };
     // Programa pago antes: as comandas "filhas" já fechadas (PG + quarto/saída recebidos na hora).
     if (!c.origem_id) {
       r.pagos_antes = this.db.all("SELECT id FROM comandas WHERE origem_id = ? AND status = 'fechada' ORDER BY id", [c.id]).map((f) => this.comanda(f.id));
       r.pago_antes = r.pagos_antes.reduce((s, f) => s + f.total, 0);
     }
     return r;
+  }
+
+  // Campos do acréscimo de uma comanda ainda aberta (mesmo formato de comanda()).
+  _acrPrevia() {
+    const a = this._acrConfig();
+    return { acr_modo: a.modo, acr_percs: a.percs, acr_forma: null, acr_perc: 0, acr_valor: 0, acrescimo: 0 };
   }
 
   // Taxa de serviço que a configuração atual cobraria sobre estas partes da comanda.
@@ -1060,6 +1120,7 @@ class Api {
       id: c.id, numero: c.numero, cliente: c.cliente, status: c.status, programa: true,
       item_ids: itens.map((i) => i.id), itens, recebimentos: [],
       bar: 0, quarto, pg, subtotal: quarto + pg, ...taxa, taxa: taxa.taxa_valor, total: quarto + pg + taxa.taxa_valor,
+      ...this._acrPrevia(),
     };
   }
 
@@ -1379,6 +1440,8 @@ class Api {
   // recebimentos: [{ categoria: 'bar'|'quarto'|'pg', forma, valor }]
   // Para cada categoria, a soma recebida precisa ser igual ao total da categoria na comanda.
   // A taxa de serviço (quando ligada) vem como categoria 'taxa'. sem_taxa: o cliente não quis pagar a taxa.
+  // Com o acréscimo da forma de pagamento ligado, a comanda inteira é paga numa forma só e o acréscimo
+  // (porcentagem da forma sobre BAR + QUARTO + PG + taxa) vem como categoria 'acrescimo', na mesma forma.
   fecharComanda({ comanda_id, recebimentos, sem_taxa }) {
     this._exigeLogin();
     this._comandaAberta(comanda_id);
@@ -1388,7 +1451,7 @@ class Api {
     const pcs = this._percentuais();
     const ativas = this.formasAtivas();
     const taxa = sem_taxa ? 0 : c.taxa;
-    const devido = { bar: c.bar, quarto: c.quarto, pg: c.pg, taxa };
+    const devido = { bar: c.bar, quarto: c.quarto, pg: c.pg, taxa, acrescimo: 0 };
     const lista = (recebimentos || [])
       .map((r) => {
         if (!(r.categoria in devido)) throw new Error('Categoria inválida.');
@@ -1396,27 +1459,45 @@ class Api {
         return { categoria: r.categoria, forma: r.forma, valor: centavos(r.valor) };
       })
       .filter((r) => r.valor > 0);
+    const acrModo = c.acr_modo;
+    let acr = null;
+    if (acrModo === 'desligado') {
+      if (lista.some((r) => r.categoria === 'acrescimo')) throw new Error('O acréscimo da forma de pagamento está desligado.');
+    } else if (lista.length) {
+      const formas = [...new Set(lista.map((r) => r.forma))];
+      if (formas.length > 1) throw new Error('Com o acréscimo da forma de pagamento ligado, a comanda é paga numa forma só.');
+      const forma = formas[0];
+      const base = c.bar + c.quarto + c.pg + taxa;
+      acr = { forma, perc: pcs[forma], valor: Math.round((base * pcs[forma]) / 100) };
+      devido.acrescimo = acr.valor;
+    }
     for (const cat of Object.keys(devido)) {
       const soma = lista.filter((r) => r.categoria === cat).reduce((s, r) => s + r.valor, 0);
       if (soma !== devido[cat]) {
         throw new Error(`${NOME_CAT[cat]}: os pagamentos somam ${(soma / 100).toFixed(2)}, mas o valor é ${(devido[cat] / 100).toFixed(2)}.`);
       }
     }
-    // Taxa "só do cliente" é gravada à parte para ficar fora do relatório e do faturamento.
+    // Taxa e acréscimo "só do cliente" são gravados à parte para ficar fora do relatório e do faturamento.
     const soCliente = c.taxa_modo === 'cliente';
+    const acrSoCliente = acrModo === 'cliente';
     this.db.tx(() => {
       for (const r of lista) {
-        const categoria = r.categoria === 'taxa' && soCliente ? 'taxa_cliente' : r.categoria;
-        const pc = categoria === 'taxa_cliente' ? 0 : pcs[r.forma];
+        let categoria = r.categoria;
+        if (categoria === 'taxa' && soCliente) categoria = 'taxa_cliente';
+        if (categoria === 'acrescimo' && acrSoCliente) categoria = 'acrescimo_cliente';
+        // As porcentagens de registro da dona não incidem sobre a taxa nem sobre o próprio acréscimo.
+        const pc = ['taxa_cliente', 'acrescimo', 'acrescimo_cliente'].includes(categoria) ? 0 : pcs[r.forma];
         this.db.run(
           'INSERT INTO recebimentos (comanda_id, categoria, forma, valor, perc_registro, valor_porcentagem, criado_em) VALUES (?,?,?,?,?,?,?)',
           [comanda_id, categoria, r.forma, r.valor, pc, Math.round((r.valor * pc) / 100), agora()]
         );
       }
-      this.db.run("UPDATE comandas SET status = 'fechada', fechada_em = ?, taxa_modo = ?, taxa_perc = ?, taxa_valor = ? WHERE id = ?", [
-        agora(), c.taxa_modo, c.taxa_perc, taxa, comanda_id,
-      ]);
+      this.db.run(
+        "UPDATE comandas SET status = 'fechada', fechada_em = ?, taxa_modo = ?, taxa_perc = ?, taxa_valor = ?, acr_modo = ?, acr_forma = ?, acr_perc = ?, acr_valor = ? WHERE id = ?",
+        [agora(), c.taxa_modo, c.taxa_perc, taxa, acrModo, acr ? acr.forma : null, acr ? acr.perc : 0, acr ? acr.valor : 0, comanda_id]
+      );
       const det = { recebimentos: lista };
+      if (acr) det.acrescimo = { modo: acrModo, forma: acr.forma, perc: acr.perc, valor: acr.valor };
       if (c.taxa_modo !== 'desligada') {
         det.taxa = { modo: c.taxa_modo, perc: c.taxa_perc, valor: taxa };
         if (sem_taxa && c.taxa > 0) det.taxa.dispensada = c.taxa;
@@ -1515,16 +1596,22 @@ class Api {
        WHERE mv.menina_id = ? AND mv.tipo = 'repasse' AND mv.cancelado = 0${filtroM} ORDER BY mv.criado_em, mv.id`,
       pM
     );
+    // Os estornados também vêm (riscados na tela), mas não entram nas contas.
     const ajustes = this.db.all(
-      `SELECT mv.id, mv.criado_em, mv.tipo, mv.valor, mv.descricao, mv.caixa_id, u.nome AS responsavel
-       FROM menina_ajustes mv LEFT JOIN usuarios u ON u.id = mv.usuario_id
-       WHERE mv.menina_id = ? AND mv.cancelado = 0${filtroM} ORDER BY mv.criado_em, mv.id`,
+      `SELECT mv.id, mv.criado_em, mv.tipo, mv.valor, mv.descricao, mv.caixa_id, mv.produto_id, mv.qtd, mv.forma,
+              mv.cancelado, mv.cancelado_em, mv.cancel_motivo, u.nome AS responsavel, uc.nome AS cancelado_por_nome
+       FROM menina_ajustes mv LEFT JOIN usuarios u ON u.id = mv.usuario_id LEFT JOIN usuarios uc ON uc.id = mv.cancelado_por
+       WHERE mv.menina_id = ?${filtroM} ORDER BY mv.criado_em, mv.id`,
       pM
     );
+    const validos = ajustes.filter((a) => !a.cancelado);
     const pg = lancs.filter((l) => l.tipo === 'pg').reduce((s, l) => s + l.valor_menina, 0);
     const comissao = lancs.filter((l) => l.tipo === 'comissao').reduce((s, l) => s + l.valor_menina, 0);
     const pago = pagamentos.reduce((s, p) => s + p.valor, 0);
-    const ajuste = ajustes.reduce((s, a) => s + a.valor, 0);
+    const ajuste = validos.reduce((s, a) => s + a.valor, 0);
+    // Débitos do dia: consumo e dívidas lançados (valor positivo). Recebido: o que ela pagou à casa.
+    const debitos = validos.filter((a) => a.tipo === 'consumo' || a.tipo === 'divida').reduce((s, a) => s - a.valor, 0);
+    const recebido = validos.filter((a) => a.tipo === 'recebido').reduce((s, a) => s + a.valor, 0);
     let caixa = null;
     if (caixa_id) {
       const c = this.db.get('SELECT id, aberto_em, fechado_em, status FROM caixas WHERE id = ?', [caixa_id]);
@@ -1540,7 +1627,10 @@ class Api {
       lancamentos: lancs,
       pagamentos,
       ajustes,
-      resumo: { pg, comissao, total: pg + comissao, pago, ajustes: ajuste, saldo: pg + comissao - pago + ajuste, qtd_pg: lancs.filter((l) => l.tipo === 'pg').length },
+      resumo: {
+        pg, comissao, total: pg + comissao, pago, ajustes: ajuste, debitos, recebido,
+        saldo: pg + comissao - pago + ajuste, qtd_pg: lancs.filter((l) => l.tipo === 'pg').length,
+      },
       geral: this._saldoMenina(m.id),
       filipeta,
     };
@@ -1600,18 +1690,112 @@ class Api {
     return this._ajusteMenina(m, 'acerto', -saldo, desc);
   }
 
-  // Desfaz uma dívida/crédito/acerto lançado por engano. Fica marcado como cancelado no histórico.
+  // Consumo da menina (salgado, miojo, bebida...) lançado direto na conta dela, fora das comandas.
+  // Produto do cadastro (preço do cadastro, baixa no estoque) ou item avulso com valor digitado.
+  // Vira débito: desconta do que ela tem a receber; se passar, ela fica devendo à casa.
+  lancarConsumoMenina({ menina_id, produto_id, qtd = 1, valor, descricao }) {
+    this._exigeLogin();
+    const m = this._meninaCadastro(menina_id);
+    if (m.excluida) throw new Error(`${m.nome} foi removida. Restaure o cadastro antes de lançar.`);
+    const q = inteiro(qtd);
+    if (!(q > 0)) throw new Error('Quantidade inválida.');
+    let p = null;
+    let unit;
+    let desc;
+    const obs = String(descricao || '').trim();
+    if (produto_id) {
+      p = this.db.get('SELECT * FROM produtos WHERE id = ? AND ativo = 1', [produto_id]);
+      if (!p) throw new Error('Produto não encontrado.');
+      if (p.controla_estoque && p.estoque < q) throw new Error(`Estoque insuficiente de ${p.nome} (restam ${p.estoque}).`);
+      unit = p.preco;
+      desc = `Consumo: ${q}x ${p.nome}${obs ? ` (${obs})` : ''}`;
+    } else {
+      unit = centavos(valor);
+      if (unit <= 0) throw new Error('Informe o valor.');
+      desc = `Consumo: ${q > 1 ? `${q}x ` : ''}${texto(obs, 'o que ela consumiu')}`;
+    }
+    const total = unit * q;
+    if (total <= 0) throw new Error('Informe um valor maior que zero.');
+    let id;
+    this.db.tx(() => {
+      id = this.db.run(
+        'INSERT INTO menina_ajustes (menina_id, caixa_id, tipo, valor, descricao, produto_id, qtd, usuario_id, criado_em) VALUES (?,?,?,?,?,?,?,?,?)',
+        [m.id, this._caixaAbertoOuNulo(), 'consumo', -total, desc, p ? p.id : null, q, this.usuario.id, agora()]
+      );
+      if (p && p.controla_estoque) {
+        this.db.run('UPDATE produtos SET estoque = estoque - ? WHERE id = ?', [q, p.id]);
+        this._movEstoque(p.id, 'ajuste', -q, `Consumo de ${m.nome}`);
+      }
+      this._audit('consumo_menina', 'menina', m.id, { ajuste_id: id, nome: m.nome, produto: p ? p.nome : null, qtd: q, valor: -total, descricao: desc });
+    });
+    return { ...this._saldoMenina(m.id), ajuste_id: id };
+  }
+
+  // A menina paga à casa o que está devendo. O dinheiro entra no caixa aberto como "recebido de menina"
+  // (não é venda do bar) e a dívida dela diminui. forma: dinheiro (entra na gaveta e no esperado), pix,
+  // debito ou credito.
+  receberPagamentoMenina({ menina_id, valor, forma = 'dinheiro', obs }) {
+    this._exigeLogin();
+    const m = this._meninaCadastro(menina_id);
+    if (!this.formasAtivas().includes(forma)) throw new Error('Forma de pagamento inválida.');
+    const v = centavos(valor);
+    if (v <= 0) throw new Error('Informe um valor maior que zero.');
+    const { saldo } = this._saldoMenina(m.id);
+    if (saldo >= 0) throw new Error(`${m.nome} não está devendo à casa.`);
+    if (v > -saldo) throw new Error(`O valor é maior que a dívida de ${m.nome} (${reais(-saldo)}).`);
+    const caixa = this._caixaAbertoId();
+    const desc = String(obs || '').trim() || `Pagamento de dívida de ${m.nome}`;
+    let id;
+    this.db.tx(() => {
+      const mov = this.db.run(
+        "INSERT INTO movimentos (caixa_id, tipo, categoria, valor, forma, descricao, menina_id, usuario_id, criado_em) VALUES (?, 'recebimento_menina', 'Recebido de menina', ?, ?, ?, ?, ?, ?)",
+        [caixa, v, forma, desc, m.id, this.usuario.id, agora()]
+      );
+      id = this.db.run(
+        'INSERT INTO menina_ajustes (menina_id, caixa_id, tipo, valor, descricao, movimento_id, forma, usuario_id, criado_em) VALUES (?,?,?,?,?,?,?,?,?)',
+        [m.id, caixa, 'recebido', v, `Pagou à casa (${forma === 'dinheiro' ? 'dinheiro' : forma === 'pix' ? 'Pix' : forma === 'debito' ? 'débito' : 'crédito'})`, mov, forma, this.usuario.id, agora()]
+      );
+      this._audit('receber_menina', 'menina', m.id, { ajuste_id: id, movimento_id: mov, nome: m.nome, valor: v, forma });
+    });
+    return { ...this._saldoMenina(m.id), ajuste_id: id };
+  }
+
+  // Estorno: desfaz um lançamento feito por engano (consumo, dívida, crédito, acerto ou pagamento recebido).
+  // Nada é apagado: a linha fica riscada no histórico, com quem estornou, quando e o motivo.
+  // A dona estorna qualquer um. A gerente só consumo e dívida lançados no caixa aberto.
+  // Consumo de produto devolve ao estoque; pagamento recebido sai do caixa junto.
   cancelarAjusteMenina({ id, motivo }) {
-    this._exigeAdmin();
+    this._exigeLogin();
     const mot = texto(motivo, 'motivo');
     const a = this.db.get('SELECT * FROM menina_ajustes WHERE id = ?', [id]);
     if (!a) throw new Error('Lançamento não encontrado.');
-    if (a.cancelado) throw new Error('Esse lançamento já foi cancelado.');
+    if (a.cancelado) throw new Error('Esse lançamento já foi cancelado (estornado).');
+    if (!this._ehAdmin()) {
+      const aberto = this._caixaAbertoOuNulo();
+      if (!['consumo', 'divida'].includes(a.tipo) || !aberto || a.caixa_id !== aberto) {
+        throw new Error('Só a dona pode estornar este lançamento.');
+      }
+    }
     this.db.tx(() => {
       this.db.run('UPDATE menina_ajustes SET cancelado = 1, cancelado_em = ?, cancelado_por = ?, cancel_motivo = ? WHERE id = ?', [agora(), this.usuario.id, mot, a.id]);
+      if (a.tipo === 'consumo' && a.produto_id && a.qtd) {
+        const p = this.db.get('SELECT controla_estoque FROM produtos WHERE id = ?', [a.produto_id]);
+        if (p && p.controla_estoque) {
+          this.db.run('UPDATE produtos SET estoque = estoque + ? WHERE id = ?', [a.qtd, a.produto_id]);
+          this._movEstoque(a.produto_id, 'ajuste', a.qtd, 'Estorno de consumo de menina');
+        }
+      }
+      if (a.tipo === 'recebido' && a.movimento_id) {
+        this.db.run('UPDATE movimentos SET cancelado = 1 WHERE id = ?', [a.movimento_id]);
+      }
       this._audit('cancelar_ajuste_menina', 'menina', a.menina_id, { ajuste_id: a.id, tipo: a.tipo, valor: a.valor, descricao: a.descricao }, mot);
     });
     return this._saldoMenina(a.menina_id);
+  }
+
+  // Mesmo que cancelarAjusteMenina (nome usado na tela: "Estornar").
+  estornarLancamentoMenina(args) {
+    return this.cancelarAjusteMenina(args);
   }
 
   _meninaCadastro(id) {
@@ -1702,7 +1886,7 @@ class Api {
       antes('SELECT COALESCE(SUM(valor),0) v FROM menina_ajustes WHERE menina_id = ? AND cancelado = 0 AND criado_em < ?');
 
     const vazio = () => ({ qtd_pg: 0, pg_cliente: 0, pg: 0, comissao: 0, qtd_bebidas: 0, quartos: 0, saidas: 0, quarto_valor: 0,
-      pago: 0, dividas: 0, creditos: 0, acertos: 0, saldo_dia: 0 });
+      pago: 0, dividas: 0, consumos: 0, recebido: 0, creditos: 0, acertos: 0, saldo_dia: 0 });
     const somar = (t, l) => {
       if (l.cancelado) return;
       if (l.tipo === 'pg') { t.qtd_pg++; t.pg_cliente += l.valor_venda; t.pg += l.valor; }
@@ -1711,6 +1895,8 @@ class Api {
       else if (l.tipo === 'saida') { t.saidas++; t.quarto_valor += l.valor_venda; }
       else if (l.tipo === 'pagamento') t.pago += -l.valor;
       else if (l.tipo === 'divida') t.dividas += -l.valor;
+      else if (l.tipo === 'consumo') t.consumos += -l.valor;
+      else if (l.tipo === 'recebido') t.recebido += l.valor;
       else if (l.tipo === 'credito') t.creditos += l.valor;
       else if (l.tipo === 'acerto') t.acertos += l.valor;
       t.saldo_dia += l.valor;
@@ -1929,12 +2115,12 @@ class Api {
     const p = [de, ate];
     const filtro = "c.status = 'fechada' AND c.fechada_em >= ? AND c.fechada_em < ?";
     const linhas = this.db.all(
-      // A taxa de serviço "só do cliente" fica fora do relatório.
+      // A taxa de serviço e o acréscimo "só do cliente" ficam fora do relatório.
       `SELECT r.categoria, r.forma, SUM(r.valor) valor FROM recebimentos r JOIN comandas c ON c.id = r.comanda_id
-       WHERE ${filtro} AND r.categoria != 'taxa_cliente' GROUP BY r.categoria, r.forma`,
+       WHERE ${filtro} AND r.categoria NOT IN ('taxa_cliente', 'acrescimo_cliente') GROUP BY r.categoria, r.forma`,
       p
     );
-    const cat = { bar: 0, quarto: 0, pg: 0, taxa: 0 };
+    const cat = { bar: 0, quarto: 0, pg: 0, taxa: 0, acrescimo: 0 };
     const forma = { dinheiro: 0, pix: 0, debito: 0, credito: 0 };
     for (const l of linhas) { cat[l.categoria] += l.valor; forma[l.forma] += l.valor; }
     const produtos = this.db.all(
@@ -1976,6 +2162,11 @@ class Api {
       "SELECT COALESCE(SUM(valor),0) v FROM movimentos WHERE tipo = 'repasse' AND cancelado = 0 AND criado_em >= ? AND criado_em < ?",
       p
     ).v;
+    // Dívidas que as meninas pagaram à casa (consumo, vale): entra no caixa, mas não é venda do bar.
+    const recebidoMeninas = this.db.get(
+      "SELECT COALESCE(SUM(valor),0) v FROM movimentos WHERE tipo = 'recebimento_menina' AND cancelado = 0 AND criado_em >= ? AND criado_em < ?",
+      p
+    ).v;
     // O programa pago antes não conta como outra comanda.
     const comandas = this.db.get(`SELECT COUNT(*) n FROM comandas c WHERE ${filtro} AND c.origem_id IS NULL`, p).n;
     const retiradas = this.db.all(
@@ -1991,9 +2182,10 @@ class Api {
         comissao: meninas.reduce((t, m) => t + m.comissao, 0),
         total: meninas.reduce((t, m) => t + m.total, 0),
         pago: pagos,
+        recebido: recebidoMeninas,
       },
-      bar: cat.bar, quarto: cat.quarto, pg: cat.pg, taxa: cat.taxa,
-      casa: cat.bar + cat.quarto + cat.taxa, total: cat.bar + cat.quarto + cat.pg + cat.taxa,
+      bar: cat.bar, quarto: cat.quarto, pg: cat.pg, taxa: cat.taxa, acrescimo: cat.acrescimo,
+      casa: cat.bar + cat.quarto + cat.taxa + cat.acrescimo, total: cat.bar + cat.quarto + cat.pg + cat.taxa + cat.acrescimo,
       cartao: forma.debito + forma.credito, debito: forma.debito, credito: forma.credito, pix: forma.pix,
     };
     if (this._ehAdmin()) {
@@ -2017,7 +2209,8 @@ class Api {
     const linhas = this.db.all(
       `SELECT r.categoria, r.forma, r.perc_registro perc, COUNT(*) qtd, SUM(r.valor) valor, SUM(r.valor_porcentagem) porcentagem
        FROM recebimentos r JOIN comandas c ON c.id = r.comanda_id
-       WHERE c.status = 'fechada' AND c.fechada_em >= ? AND c.fechada_em < ? AND r.categoria != 'taxa_cliente'
+       WHERE c.status = 'fechada' AND c.fechada_em >= ? AND c.fechada_em < ?
+         AND r.categoria NOT IN ('taxa_cliente', 'acrescimo', 'acrescimo_cliente')
        GROUP BY r.categoria, r.forma, r.perc_registro ORDER BY r.categoria, r.forma`,
       [de, ate]
     );
@@ -2034,4 +2227,4 @@ class Api {
   }
 }
 
-module.exports = { numeroComanda, Api, FORMAS, CATEGORIAS, NOME_CAT, TAXA_MODOS, CATEGORIAS_RETIRADA, hashSenha, confereSenha };
+module.exports = { numeroComanda, Api, FORMAS, CATEGORIAS, NOME_CAT, TAXA_MODOS, ACR_MODOS, CATEGORIAS_RETIRADA, hashSenha, confereSenha };

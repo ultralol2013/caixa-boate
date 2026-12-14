@@ -114,6 +114,20 @@ a taxa de serviço" (fica registrado na Auditoria).
   - *Zerar saldo* e *Lançar crédito* (só a dona): pedem motivo e podem ser desfeitos no histórico.
 - **Histórico** (tela Meninas > Histórico): por período e dia a dia, mostra PG (valor cobrado e a parte dela), comissões de bebida, quartos/saídas, pagamentos feitos a ela, dívidas, acertos e o saldo no fim de cada dia, além do que está em comanda ainda aberta (cliente ainda não pagou). Dá para imprimir o resumo.
 - O painel do celular da menina também mostra as dívidas e acertos, e "Você está devendo" quando o saldo fica negativo.
+- **Código de cada menina:** dá para escolher o código no cadastro (letras, números e hífen, até 12). Ele não se repete, nem com as removidas. Sem código, o sistema dá o próximo M000 livre. Na tela Meninas, a busca acha pelo código ou pelo nome; Enter com o código exato abre o extrato dela.
+- **Lançar consumo** (gerente ou dona): escolhe o produto do cardápio (sai do estoque) ou "Outro" com descrição e valor. Data e hora ficam automáticas e o valor vira débito dela.
+- **Receber pagamento:** quando ela está devendo e paga, registra o valor e a forma. Em dinheiro, entra no esperado da gaveta ("Recebido de meninas").
+- **Estornar:** nada é apagado. O lançamento fica riscado com quem estornou, quando e o motivo. O gerente só estorna consumo e dívida do caixa aberto; o resto é da dona. Estornar um consumo devolve o produto ao estoque.
+
+## Acréscimo da forma de pagamento (cliente paga a porcentagem)
+
+As porcentagens de Configurações > Porcentagens por forma de pagamento (por exemplo Pix 10%, débito 20%, crédito 30%) podem ser cobradas do cliente ao fechar a comanda. A dona escolhe:
+
+- **Não cobrar** (padrão, como antes): a porcentagem é só registro para a dona.
+- **Cobrar do cliente e NÃO mostrar no relatório:** o cliente paga a mais, o valor aparece na comanda e no comprovante impresso, conta no dinheiro esperado da gaveta, mas fica fora do relatório e do faturamento.
+- **Cobrar do cliente e mostrar no relatório:** o acréscimo entra no TOTAL DA CASA e nos relatórios.
+
+Com a cobrança ligada, a comanda é paga numa forma só (não há pagamento dividido). O acréscimo é calculado sobre BAR + QUARTO/SAÍDA + PG + taxa de serviço e sai no comprovante como "Acréscimo Crédito (30%)". Depois de fechada, a forma de pagamento dessa comanda não pode ser trocada.
 
 ## Acesso de casa (1.5.0)
 

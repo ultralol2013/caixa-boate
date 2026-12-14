@@ -77,7 +77,12 @@ const COLUNAS = {
   // Taxa de serviço (porcentagem cobrada do cliente), guardada no fechamento da comanda.
   // origem_id: comanda do "programa pago antes" (PG + quarto/saída pagos na hora). Aponta para a comanda do
   // cliente, que segue aberta só com a bebida.
-  comandas: { taxa_modo: 'TEXT', taxa_perc: 'REAL', taxa_valor: 'INTEGER NOT NULL DEFAULT 0', origem_id: 'INTEGER' },
+  // acr_*: acréscimo da forma de pagamento (Pix, débito, crédito) cobrado do cliente no fechamento.
+  comandas: { taxa_modo: 'TEXT', taxa_perc: 'REAL', taxa_valor: 'INTEGER NOT NULL DEFAULT 0', origem_id: 'INTEGER',
+    acr_modo: 'TEXT', acr_forma: 'TEXT', acr_perc: 'REAL', acr_valor: 'INTEGER NOT NULL DEFAULT 0' },
+  // Consumo lançado na conta da menina (produto, quantidade, baixa no estoque) e pagamento recebido dela
+  // (movimento_id aponta para a entrada no caixa).
+  menina_ajustes: { produto_id: 'INTEGER', qtd: 'INTEGER', movimento_id: 'INTEGER', forma: 'TEXT' },
 };
 
 class Database {
