@@ -1,12 +1,12 @@
 name: Publicar atualização (release)
 
-# Só roda quando uma tag de versão (v1.2.3) é enviada.
-# Cria a release no GitHub com o instalador e o latest.yml,
-# e os PCs com o Caixa Boate atualizam sozinhos.
+# Só roda quando algo é enviado para a branch claude/publicar-release.
+# Cria a release vX.Y.Z (a versão do package.json) no GitHub com o
+# instalador e o latest.yml, e os PCs com o Caixa Boate atualizam sozinhos.
 on:
   push:
-    tags:
-      - 'v*'
+    branches:
+      - 'claude/publicar-release'
 
 permissions:
   contents: write
@@ -19,11 +19,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
-      - name: Conferir que a tag bate com a versão
+      - name: Conferir que essa versão ainda não foi publicada
         shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           v=$(node -p "require('./package.json').version")
-          [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "Tag $GITHUB_REF_NAME diferente da versão v$v"; exit 1; }
+          if gh release view "v$v" >/dev/null 2>&1; then echo "A release v$v já existe"; exit 1; fi
       - name: Instalar dependências
         run: npm install
       - name: Testes
